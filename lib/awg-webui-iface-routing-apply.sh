@@ -4,6 +4,7 @@ set -euo pipefail
 CFG_ENV="${AWG_WEBUI_IFACE_ENV:-/etc/awg-uplink-webui/interfaces.env}"
 STATE_FILE="/run/awg-webui-ifaces.state"
 INGRESS_NAT_COMMENT="awg-webui-tunnel-ingress-docker-snat"
+EGRESS_NAT_COMMENT="awg-webui-egress-docker-snat"
 # nft mangle после wg-quick, fwmark для ответов Docker-VPN через uplink-table.
 NFT_PUBUDP_TABLE=${NFT_PUBUDP_TABLE:-awg_webui_pubudp}
 NFT_PUBUDP_CHAIN=${NFT_PUBUDP_CHAIN:-prerouting}
@@ -14,6 +15,12 @@ DOCKER_FWMARK_HEX=${DOCKER_FWMARK_HEX:-0x7784}
 MTPROTO_FWMARK_DEC=${MTPROTO_FWMARK_DEC:-200}
 MTPROTO_FWMARK_PRIO=${MTPROTO_FWMARK_PRIO:-200}
 MTPROTO_ROUTE_TABLE=${MTPROTO_ROUTE_TABLE:-200}
+# Ответы на соединения, пришедшие на ingress: отдельная метка, чтобы при разных NIC
+# пакет ушёл через ingress, а не через default egress. Приоритет выше pubudp/geo.
+NFT_INGRESS_REPLY_TABLE=${NFT_INGRESS_REPLY_TABLE:-awg_webui_ingreply}
+INGRESS_REPLY_FWMARK_DEC=${INGRESS_REPLY_FWMARK_DEC:-30597}
+INGRESS_REPLY_FWMARK_HEX=${INGRESS_REPLY_FWMARK_HEX:-0x7785}
+INGRESS_REPLY_MARK_PRIO=${INGRESS_REPLY_MARK_PRIO:-70}
 
 log() { echo "[awg-webui-iface] $*"; }
 
@@ -417,6 +424,34 @@ nft_pubudp_teardown() {
   nft delete table ip "$NFT_PUBUDP_TABLE" 2>/dev/null || true
 }
 
+nft_ingress_reply_teardown() {
+  command -v nft >/dev/null 2>&1 || return 0
+  nft delete table ip "$NFT_INGRESS_REPLY_TABLE" 2>/dev/null || true
+}
+
+# При разных ingress/egress NIC ответы на ctorigdst=INGRESS_IP нельзя слать default-ом в egress:
+# SNAT в POSTROUTING уже после выбора исходящего интерфейса.
+nft_ingress_reply_setup() {
+  local ing=$1 egress_dev=$2 ingress_dev=$3 mark_hex=$4
+  command -v nft >/dev/null 2>&1 || {
+    log "nft not installed; omit ingress reply mark (split NIC answers may leave via egress)"
+    return 1
+  }
+  nft_ingress_reply_teardown
+  nft add table ip "$NFT_INGRESS_REPLY_TABLE"
+  nft add chain ip "$NFT_INGRESS_REPLY_TABLE" prerouting \
+    '{ type filter hook prerouting priority mangle + 6; policy accept; }'
+  nft add rule ip "$NFT_INGRESS_REPLY_TABLE" prerouting \
+    iifname != "$egress_dev" iifname != "$ingress_dev" iifname != "lo" \
+    ct original ip daddr "$ing" meta mark set "$mark_hex" comment "awg-webui-ingress-reply"
+}
+
+setup_ingress_reply_policy() {
+  local itab=$1 mark_dec=$2 prio=$3
+  ip rule del fwmark "$mark_dec" table "$itab" priority "$prio" 2>/dev/null || true
+  ip rule add fwmark "$mark_dec" table "$itab" priority "$prio"
+}
+
 nft_pubudp_setup() {
   local br=$1 port=$2 mark_hex=$3
   command -v nft >/dev/null 2>&1 || {
@@ -444,6 +479,16 @@ setup_docker_udp_fwmark_tunnel() {
 # - Те же connected routes в tun table (203) чтобы DNAT forward (src=клиент, dst=контейнер) при lookup 203 доходил до bridge.
 # - ip rule from <cidr> → policy_tab: в туннельном режиме это TUN_TABLE (203), default = awg-uplink (интернет VPN-клиентов).
 #   Исключение: пакеты с nft mark (udp sport listen) идут раньше по prio в table 202 — ответы наружу без туннеля.
+collect_docker_src_cidrs() {
+  local egress_dev=$1 ingress_dev=$2 cidr brdev
+  DOCKER_SRC_CIDRS_ORDERED=""
+  while IFS=$'\t' read -r cidr brdev; do
+    [[ -n "${cidr:-}" && -n "${brdev:-}" ]] || continue
+    DOCKER_SRC_CIDRS_ORDERED="${DOCKER_SRC_CIDRS_ORDERED} ${cidr}"
+  done < <(detect_docker_bridge_subnet_lines "$egress_dev" "${ingress_dev:-$egress_dev}")
+  DOCKER_SRC_CIDRS_ORDERED="$(echo "${DOCKER_SRC_CIDRS_ORDERED}" | xargs 2>/dev/null || true)"
+}
+
 setup_docker_bridge_source_uplink() {
   local route_tab=$1 prio_start=$2 egress_dev=$3 ingress_dev=$4 extra_route_tab=${5:-} policy_tab=${6:-}
   local prio=$prio_start cidr brdev
@@ -549,10 +594,38 @@ setup_mtproto_fwmark_policy() {
   ip rule add fwmark "$MTPROTO_FWMARK_DEC" table "$MTPROTO_ROUTE_TABLE" priority "$MTPROTO_FWMARK_PRIO"
 }
 
-# Ответы на published UDP WG: nft mark → lookup 202 → MASQUERADE с egress/ingress.
-# Остальной трафик с bridge: from cidr → lookup 203 (туннель). SNAT по ctdst для split ingress см. ниже.
+# Docker MASQUERADE берёт primary-адрес NIC. На карте с двумя /32 это часто ingress,
+# поэтому транзит Docker/Amnezia нужно явно SNAT на EGRESS_IP.
+# Ответы на published UDP, пришедшие на INGRESS_IP, оставляем на ingress (ctorigdst).
+setup_egress_docker_snat() {
+  local eip=$1 cidrs=$2 oif=$3 c
+  [[ -n "$eip" && -n "$cidrs" && -n "$oif" ]] || return 0
+  command -v iptables >/dev/null 2>&1 || {
+    log "iptables not found; skip egress docker SNAT"
+    return 0
+  }
+  for c in $cidrs; do
+    [[ -n "$c" ]] || continue
+    iptables -t nat -C POSTROUTING -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$eip" -m comment --comment "$EGRESS_NAT_COMMENT" 2>/dev/null && continue
+    iptables -t nat -I POSTROUTING 1 -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$eip" -m comment --comment "$EGRESS_NAT_COMMENT" 2>/dev/null || true
+  done
+}
+
+teardown_egress_docker_snat() {
+  local eip=$1 cidrs=$2 oif=$3 c
+  [[ -n "$eip" && -n "$cidrs" ]] || return 0
+  command -v iptables >/dev/null 2>&1 || return 0
+  for c in $cidrs; do
+    [[ -n "$c" ]] || continue
+    if [[ -n "$oif" ]]; then
+      while iptables -t nat -D POSTROUTING -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$eip" -m comment --comment "$EGRESS_NAT_COMMENT" 2>/dev/null; do true; done
+    fi
+    while iptables -t nat -D POSTROUTING -s "$c" ! -d "$c" -j SNAT --to-source "$eip" -m comment --comment "$EGRESS_NAT_COMMENT" 2>/dev/null; do true; done
+  done
+}
+
 setup_ingress_docker_snat() {
-  local ing=$1 cidrs=$2 c
+  local ing=$1 cidrs=$2 oif=${3:-} c
   [[ -n "$ing" && -n "$cidrs" ]] || return 0
   command -v iptables >/dev/null 2>&1 || {
     log "iptables not found; skip ingress docker SNAT"
@@ -560,18 +633,35 @@ setup_ingress_docker_snat() {
   }
   for c in $cidrs; do
     [[ -n "$c" ]] || continue
-    iptables -t nat -C POSTROUTING -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null && continue
-    iptables -t nat -I POSTROUTING 1 -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null || true
+    if [[ -n "$oif" ]]; then
+      iptables -t nat -C POSTROUTING -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null && continue
+      iptables -t nat -I POSTROUTING 1 -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null || true
+    else
+      iptables -t nat -C POSTROUTING -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null && continue
+      iptables -t nat -I POSTROUTING 1 -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null || true
+    fi
   done
 }
 
 teardown_ingress_docker_snat() {
-  local ing=$1 cidrs=$2 c
+  local ing=$1 cidrs=$2 oif=${3:-} c
   [[ -n "$ing" && -n "$cidrs" ]] || return 0
   command -v iptables >/dev/null 2>&1 || return 0
   for c in $cidrs; do
     [[ -n "$c" ]] || continue
+    if [[ -n "$oif" ]]; then
+      while iptables -t nat -D POSTROUTING -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -o "$oif" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null; do true; done
+    fi
     while iptables -t nat -D POSTROUTING -m conntrack --ctorigdst "${ing}/32" -s "$c" ! -d "$c" -j SNAT --to-source "$ing" -m comment --comment "$INGRESS_NAT_COMMENT" 2>/dev/null; do true; done
+  done
+}
+
+flush_docker_snat_conntrack() {
+  local cidrs=$1 c
+  command -v conntrack >/dev/null 2>&1 || return 0
+  for c in $cidrs; do
+    [[ -n "$c" ]] || continue
+    conntrack -D -s "$c" >/dev/null 2>&1 || true
   done
 }
 
@@ -604,6 +694,12 @@ save_state() {
     printf 'RP_RESTORE_INGRESS_VAL=%q\n' "${RP_RESTORE_INGRESS_VAL:-}"
     printf 'RP_INGRESS_RESTORE_DEV=%q\n' "${RP_INGRESS_RESTORE_DEV:-}"
     printf 'INGRESS_DOCKER_SNAT_CIDRS=%q\n' "${INGRESS_DOCKER_SNAT_CIDRS:-}"
+    printf 'EGRESS_DOCKER_SNAT_CIDRS=%q\n' "${EGRESS_DOCKER_SNAT_CIDRS:-}"
+    printf 'EGRESS_DOCKER_SNAT_DEV=%q\n' "${EGRESS_DOCKER_SNAT_DEV:-}"
+    printf 'INGRESS_DOCKER_SNAT_DEV=%q\n' "${INGRESS_DOCKER_SNAT_DEV:-}"
+    printf 'INGRESS_REPLY_MARK_ACTIVE=%q\n' "${INGRESS_REPLY_MARK_ACTIVE:-0}"
+    printf 'INGRESS_REPLY_MARK_DEC=%q\n' "${INGRESS_REPLY_MARK_DEC:-}"
+    printf 'INGRESS_REPLY_MARK_PRIO=%q\n' "${INGRESS_REPLY_MARK_PRIO:-}"
     printf 'INGRESS_LOCAL_CIDRS=%q\n' "${INGRESS_LOCAL_CIDRS:-}"
     printf 'DOCKER_TUNNEL_MARK_DEC=%q\n' "${DOCKER_TUNNEL_MARK_DEC:-}"
     printf 'DOCKER_TUNNEL_MARK_PRIO=%q\n' "${DOCKER_TUNNEL_MARK_PRIO:-}"
@@ -633,7 +729,13 @@ remove_rules() {
   local dock_prio="${DOCKER_SRC_PRIO_START:-72}"
   local docker_policy_tab="${DOCKER_POLICY_RULE_TABLE:-$etab}"
   local ing_snat_cidrs="${INGRESS_DOCKER_SNAT_CIDRS:-}"
+  local eg_snat_cidrs="${EGRESS_DOCKER_SNAT_CIDRS:-}"
+  local eg_snat_dev="${EGRESS_DOCKER_SNAT_DEV:-$edev}"
+  local ing_snat_dev="${INGRESS_DOCKER_SNAT_DEV:-}"
   local ingress_local_cidrs="${INGRESS_LOCAL_CIDRS:-}"
+  local ing_reply_active="${INGRESS_REPLY_MARK_ACTIVE:-0}"
+  local ing_reply_dec="${INGRESS_REPLY_MARK_DEC:-}"
+  local ing_reply_prio="${INGRESS_REPLY_MARK_PRIO:-70}"
   local tun_mark_prio="${DOCKER_TUNNEL_MARK_PRIO:-}"
   local tun_mark_dec="${DOCKER_TUNNEL_MARK_DEC:-}"
   local tun_nft="${DOCKER_TUNNEL_NFT_ACTIVE:-0}"
@@ -645,7 +747,13 @@ remove_rules() {
     ip rule del fwmark "$tun_mark_dec" table "${EGRESS_TABLE:-202}" priority "$tun_mark_prio" 2>/dev/null || true
   fi
   nft_pubudp_teardown
-  teardown_ingress_docker_snat "${INGRESS_IP:-}" "$ing_snat_cidrs"
+  nft_ingress_reply_teardown
+  if [[ -n "${ing_reply_dec}" ]]; then
+    ip rule del fwmark "$ing_reply_dec" table "$itab" priority "$ing_reply_prio" 2>/dev/null || true
+  fi
+  ip rule del fwmark "$INGRESS_REPLY_FWMARK_DEC" table "$itab" priority "$INGRESS_REPLY_MARK_PRIO" 2>/dev/null || true
+  teardown_ingress_docker_snat "${INGRESS_IP:-}" "$ing_snat_cidrs" "$ing_snat_dev"
+  teardown_egress_docker_snat "${EGRESS_IP:-}" "$eg_snat_cidrs" "$eg_snat_dev"
   teardown_docker_bridge_source_uplink "$etab" "$docker_policy_tab" "$dock_prio" "$dock_cidrs" "$ttab"
   teardown_bridge_connected_routes_for_table "$itab" "$ingress_local_cidrs"
   [[ -n $idev ]] && ip rule del from "$idev/32" table "$itab" priority "$iprio" 2>/dev/null || true
@@ -738,8 +846,14 @@ apply_cfg() {
   BYPASS_SRCS=""
   BYPASS_PRIO_BASE=60
   INGRESS_DOCKER_SNAT_CIDRS=""
+  EGRESS_DOCKER_SNAT_CIDRS=""
+  EGRESS_DOCKER_SNAT_DEV=""
+  INGRESS_DOCKER_SNAT_DEV=""
+  INGRESS_REPLY_MARK_ACTIVE=0
+  INGRESS_REPLY_MARK_DEC=""
   INGRESS_LOCAL_CIDRS=""
   DOCKER_POLICY_RULE_TABLE=""
+  DOCKER_SRC_CIDRS_ORDERED=""
 
   if [[ "$ROUTE_MODE" == "tunnel" ]]; then
     # Bootstrapping / fresh install: apply egress+ingress split even if tunnel is not ready yet.
@@ -875,11 +989,34 @@ apply_cfg() {
     else
       log "to-main bypass: no docker/bridge private subnets detected"
     fi
-    if [[ "${INGRESS_ENABLED:-0}" == "1" && -n "${INGRESS_IP:-}" && "${INGRESS_IP}" != "${EGRESS_IP}" && -n "${DOCKER_SRC_CIDRS_ORDERED:-}" ]]; then
-      INGRESS_DOCKER_SNAT_CIDRS="$DOCKER_SRC_CIDRS_ORDERED"
-      setup_ingress_docker_snat "$INGRESS_IP" "$DOCKER_SRC_CIDRS_ORDERED"
-      log "ingress docker SNAT (${INGRESS_IP}) for cidrs: ${DOCKER_SRC_CIDRS_ORDERED}"
+  fi
+
+  if [[ -z "${DOCKER_SRC_CIDRS_ORDERED:-}" ]]; then
+    collect_docker_src_cidrs "$EGRESS_DEV" "${INGRESS_DEV:-$EGRESS_DEV}"
+  fi
+  if [[ -n "${DOCKER_SRC_CIDRS_ORDERED:-}" && -n "${EGRESS_IP:-}" && -n "${EGRESS_DEV:-}" ]]; then
+    EGRESS_DOCKER_SNAT_CIDRS="$DOCKER_SRC_CIDRS_ORDERED"
+    EGRESS_DOCKER_SNAT_DEV="$EGRESS_DEV"
+    setup_egress_docker_snat "$EGRESS_IP" "$DOCKER_SRC_CIDRS_ORDERED" "$EGRESS_DEV"
+    log "egress docker SNAT (${EGRESS_IP}) for cidrs: ${DOCKER_SRC_CIDRS_ORDERED}"
+  fi
+  if [[ "${INGRESS_ENABLED:-0}" == "1" && -n "${INGRESS_IP:-}" && "${INGRESS_IP}" != "${EGRESS_IP}" && -n "${DOCKER_SRC_CIDRS_ORDERED:-}" ]]; then
+    local idev="${INGRESS_DEV:-$EGRESS_DEV}"
+    INGRESS_DOCKER_SNAT_CIDRS="$DOCKER_SRC_CIDRS_ORDERED"
+    INGRESS_DOCKER_SNAT_DEV="$idev"
+    if [[ "$idev" != "$EGRESS_DEV" ]]; then
+      if nft_ingress_reply_setup "$INGRESS_IP" "$EGRESS_DEV" "$idev" "$INGRESS_REPLY_FWMARK_HEX"; then
+        setup_ingress_reply_policy "${INGRESS_TABLE:-201}" "$INGRESS_REPLY_FWMARK_DEC" "$INGRESS_REPLY_MARK_PRIO"
+        INGRESS_REPLY_MARK_ACTIVE=1
+        INGRESS_REPLY_MARK_DEC="$INGRESS_REPLY_FWMARK_DEC"
+        log "ingress reply mark + fwmark prio ${INGRESS_REPLY_MARK_PRIO} (${idev})"
+      fi
     fi
+    setup_ingress_docker_snat "$INGRESS_IP" "$DOCKER_SRC_CIDRS_ORDERED" "$idev"
+    log "ingress docker SNAT (${INGRESS_IP}) for cidrs: ${DOCKER_SRC_CIDRS_ORDERED}"
+  fi
+  if [[ -n "${DOCKER_SRC_CIDRS_ORDERED:-}" ]]; then
+    flush_docker_snat_conntrack "$DOCKER_SRC_CIDRS_ORDERED"
   fi
   # Сохраняем восстановление после stop/remove: канонический default по eth, не «случайная» строка после туннеля.
   old_default="$(canonical_egress_default_line)"
