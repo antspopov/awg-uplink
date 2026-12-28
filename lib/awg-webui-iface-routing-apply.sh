@@ -29,6 +29,175 @@ link_for_dev() {
   echo "$lk"
 }
 
+ipv4_ok() {
+  [[ "${1:-}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]
+}
+
+ipv4_to_u32() {
+  local IFS=. a b c d
+  read -r a b c d <<<"${1:-}"
+  [[ "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ && "$c" =~ ^[0-9]+$ && "$d" =~ ^[0-9]+$ ]] || return 1
+  (( a <= 255 && b <= 255 && c <= 255 && d <= 255 )) || return 1
+  echo $(( (a << 24) | (b << 16) | (c << 8) | d ))
+}
+
+# Шлюз вне префикса адреса (/32 и другая сеть) нельзя ставить через via без onlink.
+gw_needs_onlink() {
+  local dev=$1 gw=$2 cidr ip pfx gwi ipi mask
+  [[ -n "$dev" && -n "$gw" ]] || return 1
+  gwi=$(ipv4_to_u32 "$gw") || return 0
+  while read -r cidr; do
+    [[ "$cidr" == */* ]] || continue
+    ip=${cidr%/*}
+    pfx=${cidr#*/}
+    [[ "$pfx" =~ ^[0-9]+$ ]] || continue
+    ipi=$(ipv4_to_u32 "$ip") || continue
+    if (( pfx == 0 )); then
+      return 1
+    fi
+    mask=$(( (0xFFFFFFFF << (32 - pfx)) & 0xFFFFFFFF ))
+    if (( (gwi & mask) == (ipi & mask) )); then
+      return 1
+    fi
+  done < <(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "inet") { print $(i + 1); break } }')
+  return 0
+}
+
+ensure_gw_host_route() {
+  local dev=$1 gw=$2 table=${3:-}
+  [[ -n "$dev" && -n "$gw" ]] || return 0
+  gw_needs_onlink "$dev" "$gw" || return 0
+  if [[ -n "$table" ]]; then
+    ip -4 route replace "${gw}/32" dev "$dev" table "$table"
+  else
+    ip -4 route replace "${gw}/32" dev "$dev"
+  fi
+}
+
+# dest via gw dev — с onlink, если шлюз не входит в префикс интерфейса.
+replace_via() {
+  local dest=$1 gw=$2 dev=$3
+  shift 3
+  local table="" i
+  local -a args=("$@")
+  for ((i = 0; i < ${#args[@]}; i++)); do
+    if [[ "${args[i]}" == "table" && $((i + 1)) -lt ${#args[@]} ]]; then
+      table="${args[i + 1]}"
+    fi
+  done
+  ensure_gw_host_route "$dev" "$gw" "$table"
+  if gw_needs_onlink "$dev" "$gw"; then
+    ip -4 route replace "$dest" via "$gw" dev "$dev" onlink "${args[@]}"
+  else
+    ip -4 route replace "$dest" via "$gw" dev "$dev" "${args[@]}"
+  fi
+}
+
+gateway_from_ifupdown() {
+  local want=$1 parent=${1%%:*} file current="" line parts
+  local -a files=(/etc/network/interfaces)
+  [[ -d /etc/network/interfaces.d ]] && files+=(/etc/network/interfaces.d/*)
+  for file in "${files[@]}"; do
+    [[ -f "$file" && -r "$file" ]] || continue
+    current=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line=${line%%#*}
+      # shellcheck disable=SC2086
+      set -- $line
+      [[ $# -ge 1 ]] || continue
+      if [[ "$1" == "iface" && $# -ge 2 ]]; then
+        current=$2
+        continue
+      fi
+      if [[ "$1" == "gateway" && $# -ge 2 && ( "$current" == "$want" || "$current" == "$parent" ) ]] && ipv4_ok "$2"; then
+        echo "$2"
+        return 0
+      fi
+    done <"$file"
+  done
+  return 1
+}
+
+gateway_from_netplan() {
+  local dev=$1 parent=${1%%:*}
+  command -v python3 >/dev/null 2>&1 || return 1
+  python3 - "$dev" "$parent" <<'PY' 2>/dev/null || return 1
+import pathlib, sys
+dev, parent = sys.argv[1], sys.argv[2]
+names = {dev, parent}
+try:
+    import yaml
+except Exception:
+    yaml = None
+
+def walk(obj):
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if str(key) in names and isinstance(val, dict):
+                gw = str(val.get("gateway4") or "").strip()
+                if gw:
+                    print(gw)
+                    return True
+                routes = val.get("routes")
+                if isinstance(routes, list):
+                    for route in routes:
+                        if not isinstance(route, dict):
+                            continue
+                        via = str(route.get("via") or "").strip()
+                        to = str(route.get("to") or "").strip()
+                        if via and to in ("", "default", "0.0.0.0/0"):
+                            print(via)
+                            return True
+            if walk(val):
+                return True
+    elif isinstance(obj, list):
+        for item in obj:
+            if walk(item):
+                return True
+    return False
+
+root = pathlib.Path("/etc/netplan")
+if yaml is None or not root.is_dir():
+    raise SystemExit(1)
+for path in sorted(root.glob("*.yaml")) + sorted(root.glob("*.yml")):
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        continue
+    if walk(data):
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+detect_gateway_for_dev() {
+  local dev=$1 parent=${1%%:*} gw=""
+  gw=$(ip -4 route show table all default 2>/dev/null | awk -v d="$dev" -v p="$parent" '
+    $1 == "default" {
+      via = ""; devn = ""
+      for (i = 1; i <= NF; i++) {
+        if ($i == "via") via = $(i + 1)
+        if ($i == "dev") devn = $(i + 1)
+      }
+      if (via != "" && (devn == d || devn == p)) { print via; exit }
+    }')
+  if ipv4_ok "$gw"; then
+    echo "$gw"
+    return 0
+  fi
+  gw=$(gateway_from_ifupdown "$dev" || true)
+  if ipv4_ok "$gw"; then
+    echo "$gw"
+    return 0
+  fi
+  gw=$(gateway_from_netplan "$dev" || true)
+  if ipv4_ok "$gw"; then
+    echo "$gw"
+    return 0
+  fi
+  return 1
+}
+
 # В main могут остаться несколько default (awg-uplink metric 0 и eth metric 100); тогда «ещё» побеждает туннель.
 flush_default_via_dev() {
   local d=$1
@@ -39,7 +208,11 @@ flush_default_via_dev() {
 # После apply store: при остановке сервиса восстанавливать прямой egress, а не default с awg-uplink.
 canonical_egress_default_line() {
   if [[ -n "${EGRESS_GW:-}" ]]; then
-    echo "default via ${EGRESS_GW} dev ${EGRESS_DEV} src ${EGRESS_IP} metric ${EGRESS_METRIC:-100}"
+    if gw_needs_onlink "$EGRESS_DEV" "$EGRESS_GW"; then
+      echo "default via ${EGRESS_GW} dev ${EGRESS_DEV} onlink src ${EGRESS_IP} metric ${EGRESS_METRIC:-100}"
+    else
+      echo "default via ${EGRESS_GW} dev ${EGRESS_DEV} src ${EGRESS_IP} metric ${EGRESS_METRIC:-100}"
+    fi
   else
     echo "default dev ${EGRESS_DEV} src ${EGRESS_IP} metric ${EGRESS_METRIC:-100}"
   fi
@@ -368,7 +541,7 @@ setup_mtproto_fwmark_policy() {
     fi
   else
     if [[ -n "${EGRESS_GW:-}" ]]; then
-      ip -4 route replace default via "$EGRESS_GW" dev "$EGRESS_DEV" src "$EGRESS_IP" table "$MTPROTO_ROUTE_TABLE"
+      replace_via default "$EGRESS_GW" "$EGRESS_DEV" src "$EGRESS_IP" table "$MTPROTO_ROUTE_TABLE"
     else
       ip -4 route replace default dev "$EGRESS_DEV" src "$EGRESS_IP" table "$MTPROTO_ROUTE_TABLE"
     fi
@@ -414,6 +587,7 @@ save_state() {
     printf 'INGRESS_RULE_PRIO=%q\n' "${INGRESS_RULE_PRIO:-81}"
     printf 'EGRESS_IP=%q\n' "${EGRESS_IP:-}"
     printf 'EGRESS_GW=%q\n' "${EGRESS_GW:-}"
+    printf 'INGRESS_GW=%q\n' "${INGRESS_GW:-}"
     printf 'EGRESS_TABLE=%q\n' "${EGRESS_TABLE:-202}"
     printf 'EGRESS_RULE_PRIO=%q\n' "${EGRESS_RULE_PRIO:-80}"
     printf 'INGRESS_RULE_PRIO=%q\n' "${INGRESS_RULE_PRIO:-81}"
@@ -490,6 +664,14 @@ remove_rules() {
     [[ -n $ilink ]] && ip route del "$ilink" table "$etab" 2>/dev/null || true
     [[ -n $ilink ]] && ip route del "$ilink" table "$ttab" 2>/dev/null || true
   fi
+  local gw
+  for gw in "${EGRESS_GW:-}" "${INGRESS_GW:-}"; do
+    ipv4_ok "$gw" || continue
+    ip route del "${gw}/32" table "$itab" 2>/dev/null || true
+    ip route del "${gw}/32" table "$etab" 2>/dev/null || true
+    ip route del "${gw}/32" table "$ttab" 2>/dev/null || true
+    ip route del "${gw}/32" table "$mt_table" 2>/dev/null || true
+  done
   if [[ -n "$tendpoints" ]]; then
     for ep in $tendpoints; do
       ip route del "$ep/32" 2>/dev/null || true
@@ -509,6 +691,9 @@ restore_default() {
   . "$STATE_FILE"
   [[ -n ${OLD_DEFAULT:-} ]] || return 0
   flush_all_tunnel_defaults
+  if [[ -n "${EGRESS_GW:-}" && -n "${EGRESS_DEV:-}" ]]; then
+    ensure_gw_host_route "$EGRESS_DEV" "$EGRESS_GW"
+  fi
   # shellcheck disable=SC2086
   ip -4 route replace $OLD_DEFAULT 2>/dev/null || true
 }
@@ -519,6 +704,17 @@ apply_cfg() {
   . "$CFG_ENV"
   [[ "${ENABLE:-0}" == "1" ]] || { log "disabled in config"; exit 0; }
   [[ -n "${EGRESS_DEV:-}" && -n "${EGRESS_IP:-}" ]] || { log "missing egress fields"; exit 1; }
+  if [[ -z "${EGRESS_GW:-}" ]]; then
+    EGRESS_GW=$(detect_gateway_for_dev "$EGRESS_DEV" || true)
+    [[ -n "${EGRESS_GW:-}" ]] && log "detected egress gateway ${EGRESS_GW} on ${EGRESS_DEV}"
+  fi
+  if [[ "${INGRESS_ENABLED:-0}" == "1" && -z "${INGRESS_GW:-}" ]]; then
+    INGRESS_GW=$(detect_gateway_for_dev "${INGRESS_DEV:-$EGRESS_DEV}" || true)
+    if [[ -z "${INGRESS_GW:-}" && "${INGRESS_DEV:-$EGRESS_DEV}" == "$EGRESS_DEV" ]]; then
+      INGRESS_GW="${EGRESS_GW:-}"
+    fi
+    [[ -n "${INGRESS_GW:-}" ]] && log "detected ingress gateway ${INGRESS_GW} on ${INGRESS_DEV:-$EGRESS_DEV}"
+  fi
   TUNNEL_IFACE="${TUNNEL_IFACE:-awg-uplink}"
   TUNNEL1_IFACE="${TUNNEL1_IFACE:-awg-uplink}"
   TUNNEL2_IFACE="${TUNNEL2_IFACE:-awg-uplink-2}"
@@ -568,8 +764,8 @@ apply_cfg() {
     if [[ -n "$TUN_ENDPOINTS" ]]; then
       for ep in $TUN_ENDPOINTS; do
         if [[ -n "${EGRESS_GW:-}" ]]; then
-          ip -4 route replace "$ep/32" via "$EGRESS_GW" dev "$EGRESS_DEV"
-          ip -4 route replace "$ep/32" via "$EGRESS_GW" dev "$EGRESS_DEV" table "$TUN_TABLE"
+          replace_via "$ep/32" "$EGRESS_GW" "$EGRESS_DEV"
+          replace_via "$ep/32" "$EGRESS_GW" "$EGRESS_DEV" table "$TUN_TABLE"
         else
           ip -4 route replace "$ep/32" dev "$EGRESS_DEV"
           ip -4 route replace "$ep/32" dev "$EGRESS_DEV" table "$TUN_TABLE"
@@ -580,7 +776,7 @@ apply_cfg() {
 
     # Сначала policy для публичного egress — иначе при default→awg-uplink ответы SSH/HTTP уйдут в туннель.
     if [[ -n "${EGRESS_GW:-}" ]]; then
-      ip -4 route replace default via "$EGRESS_GW" dev "$EGRESS_DEV" src "$EGRESS_IP" table "$EGRESS_TABLE"
+      replace_via default "$EGRESS_GW" "$EGRESS_DEV" src "$EGRESS_IP" table "$EGRESS_TABLE"
     else
       ip -4 route replace default dev "$EGRESS_DEV" src "$EGRESS_IP" table "$EGRESS_TABLE"
     fi
@@ -644,7 +840,7 @@ apply_cfg() {
     # Egress mode: whole system default -> egress.
     flush_all_tunnel_defaults
     if [[ -n "${EGRESS_GW:-}" ]]; then
-      ip -4 route replace default via "$EGRESS_GW" dev "$EGRESS_DEV" src "$EGRESS_IP" metric "${EGRESS_METRIC:-100}"
+      replace_via default "$EGRESS_GW" "$EGRESS_DEV" src "$EGRESS_IP" metric "${EGRESS_METRIC:-100}"
     else
       ip -4 route replace default dev "$EGRESS_DEV" src "$EGRESS_IP" metric "${EGRESS_METRIC:-100}"
     fi
@@ -656,7 +852,7 @@ apply_cfg() {
     local ilink
     ilink=$(link_for_dev "${INGRESS_DEV:-$EGRESS_DEV}" || true)
     if [[ -n "${INGRESS_GW:-}" ]]; then
-      ip -4 route replace default via "$INGRESS_GW" dev "${INGRESS_DEV:-$EGRESS_DEV}" src "$INGRESS_IP" table "$itab"
+      replace_via default "$INGRESS_GW" "${INGRESS_DEV:-$EGRESS_DEV}" src "$INGRESS_IP" table "$itab"
     else
       ip -4 route replace default dev "${INGRESS_DEV:-$EGRESS_DEV}" src "$INGRESS_IP" table "$itab"
     fi
@@ -691,7 +887,7 @@ apply_cfg() {
   setup_mtproto_fwmark_policy "$mtproto_mode"
   save_state "$old_default"
 
-  log "applied: mode=${ROUTE_MODE}, egress=${EGRESS_DEV}/${EGRESS_IP}, ingress_enabled=${INGRESS_ENABLED:-0}"
+  log "applied: mode=${ROUTE_MODE}, egress=${EGRESS_DEV}/${EGRESS_IP} gw=${EGRESS_GW:-none}, ingress_enabled=${INGRESS_ENABLED:-0}"
 }
 
 remove_cfg() {

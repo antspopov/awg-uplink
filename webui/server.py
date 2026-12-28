@@ -674,6 +674,120 @@ def _guess_gateway_from_cidr(cidr: str) -> str:
         return ""
 
 
+def _valid_ipv4(value: str) -> bool:
+    try:
+        return ipaddress.ip_address(str(value or "").strip()).version == 4
+    except Exception:
+        return False
+
+
+def _iface_lookup_names(dev: str) -> list[str]:
+    name = str(dev or "").strip()
+    if not name:
+        return []
+    names = [name]
+    if ":" in name:
+        parent = name.split(":", 1)[0].strip()
+        if parent and parent not in names:
+            names.append(parent)
+    return names
+
+
+def _gateway_from_ifupdown(dev: str) -> str:
+    names = set(_iface_lookup_names(dev))
+    if not names:
+        return ""
+    paths = [Path("/etc/network/interfaces")]
+    extra = Path("/etc/network/interfaces.d")
+    if extra.is_dir():
+        paths.extend(sorted(p for p in extra.iterdir() if p.is_file()))
+    for path in paths:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        current = ""
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            if parts[0] == "iface" and len(parts) >= 2:
+                current = parts[1]
+                continue
+            if current in names and parts[0] == "gateway" and len(parts) >= 2 and _valid_ipv4(parts[1]):
+                return parts[1]
+    return ""
+
+
+def _gateway_from_netplan_obj(obj, names: set[str]) -> str:
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            if str(key) in names and isinstance(val, dict):
+                gw = str(val.get("gateway4") or "").strip()
+                if _valid_ipv4(gw):
+                    return gw
+                routes = val.get("routes")
+                if isinstance(routes, list):
+                    for route in routes:
+                        if not isinstance(route, dict):
+                            continue
+                        via = str(route.get("via") or "").strip()
+                        to = str(route.get("to") or "").strip()
+                        if _valid_ipv4(via) and to in ("", "default", "0.0.0.0/0"):
+                            return via
+            found = _gateway_from_netplan_obj(val, names)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for item in obj:
+            found = _gateway_from_netplan_obj(item, names)
+            if found:
+                return found
+    return ""
+
+
+def _gateway_from_netplan(dev: str) -> str:
+    names = set(_iface_lookup_names(dev))
+    root = Path("/etc/netplan")
+    if not names or not root.is_dir():
+        return ""
+    try:
+        import yaml
+    except Exception:
+        yaml = None
+    files = sorted(root.glob("*.yaml")) + sorted(root.glob("*.yml"))
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        if yaml is not None:
+            try:
+                data = yaml.safe_load(text)
+            except Exception:
+                data = None
+            found = _gateway_from_netplan_obj(data, names)
+            if found:
+                return found
+            continue
+        if not any(name in text for name in names):
+            continue
+        vias = []
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            m = re.search(r"\b(?:gateway4|via):\s*['\"]?([0-9.]+)", line)
+            if m and _valid_ipv4(m.group(1)):
+                vias.append(m.group(1))
+        if len(set(vias)) == 1:
+            return vias[0]
+    return ""
+
+
+def _configured_gateway(dev: str) -> str:
+    return _gateway_from_ifupdown(dev) or _gateway_from_netplan(dev)
+
+
 def _mkdir(path: str):
     Path(path).mkdir(parents=True, exist_ok=True)
 
@@ -2753,13 +2867,19 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return True, ""
 
     def _dev_default_gateway(self, dev: str) -> str:
-        rc, out, _ = _run(["ip", "-4", "route", "show", "default", "dev", dev], timeout=2.0)
+        names = set(_iface_lookup_names(dev))
+        if not names:
+            return ""
+        rc, out, _ = _run(["ip", "-4", "route", "show", "table", "all", "default"], timeout=2.0)
         if rc != 0:
             return ""
         for line in out.splitlines():
-            m = re.search(r"\bvia\s+([0-9.]+)\b", line)
-            if m:
-                return m.group(1)
+            dev_m = re.search(r"\bdev\s+(\S+)", line)
+            via_m = re.search(r"\bvia\s+([0-9.]+)\b", line)
+            if not via_m or not _valid_ipv4(via_m.group(1)):
+                continue
+            if dev_m and dev_m.group(1) in names:
+                return via_m.group(1)
         return ""
 
     def _dev_cidrs(self, dev: str) -> list[str]:
@@ -2781,22 +2901,32 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
     def _recommended_gateway(self, dev: str, ip_addr: str, prefixlen: int | None) -> str:
         cidr = f"{ip_addr}/{prefixlen}" if prefixlen is not None else ""
+        # Шлюз вне префикса адреса (/32 и чужая сеть, например 100.64.0.1) тоже подходит:
+        # он доступен on-link на том же интерфейсе.
         by_default = self._dev_default_gateway(dev)
-        if by_default and cidr and _ip_in_subnet(by_default, cidr):
+        if by_default and by_default != ip_addr:
             return by_default
+        configured = _configured_gateway(dev)
+        if configured and configured != ip_addr:
+            return configured
         if cidr:
             guessed = _guess_gateway_from_cidr(cidr)
             if guessed and guessed != ip_addr:
                 return guessed
         for c in self._dev_cidrs(dev):
             guessed = _guess_gateway_from_cidr(c)
-            if guessed:
+            if guessed and guessed != ip_addr:
                 return guessed
         return ""
 
     def _normalize_gateway(self, dev: str, ip_addr: str, gw: str) -> str:
         if not ip_addr:
             return ""
+        gw = (gw or "").strip()
+        # Явно заданный шлюз сохраняем даже вне подсети адреса. Иначе /32 + шлюз
+        # из другой сети (типично 100.64.0.1) стирается и default уходит без via.
+        if gw and _valid_ipv4(gw) and gw != ip_addr:
+            return gw
         prefixlen = None
         for cidr in self._dev_cidrs(dev):
             try:
@@ -2806,10 +2936,6 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     break
             except Exception:
                 continue
-        cidr = f"{ip_addr}/{prefixlen}" if prefixlen is not None else ""
-        gw = (gw or "").strip()
-        if gw and cidr and _ip_in_subnet(gw, cidr):
-            return gw
         return self._recommended_gateway(dev, ip_addr, prefixlen)
 
     def _api_net_ifaces(self):

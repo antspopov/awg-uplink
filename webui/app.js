@@ -234,7 +234,24 @@ const AMNEZIA_DNS_MISSING_MSG =
   "Отсутствует сервис AmneziaDNS — установите его на сервер из приложения AmneziaVPN.";
 const AMNEZIA_DNS_GEO_HINT = "Отсутствует сервис AmneziaDNS смотри настройку DNS";
 
-function guessGateway(ip) {
+function isValidIpv4(ip) {
+  const p = String(ip || "").trim().split(".");
+  if (p.length !== 4) return false;
+  return p.every((n) => /^\d+$/.test(n) && Number(n) >= 0 && Number(n) <= 255);
+}
+
+function cidrPrefixLen(cidr) {
+  const c = String(cidr || "").trim();
+  if (!c.includes("/")) return null;
+  const pfx = Number(c.split("/")[1]);
+  if (!Number.isInteger(pfx) || pfx < 0 || pfx > 32) return null;
+  return pfx;
+}
+
+function guessGateway(ip, cidr = "") {
+  const pfx = cidrPrefixLen(cidr);
+  // /32 и /31 не содержат отдельный шлюз: его нельзя угадать как x.x.x.1.
+  if (pfx !== null && pfx >= 31) return "";
   const m = String(ip || "").match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (!m) return "";
   return `${m[1]}.${m[2]}.${m[3]}.1`;
@@ -266,13 +283,25 @@ function gatewayFitsSubnet(gw, cidr) {
   return (gwInt & mask) === (ipInt & mask);
 }
 
+function gatewayAcceptable(gw, cidr, suggested) {
+  const current = String(gw || "").trim();
+  if (!isValidIpv4(current)) return false;
+  if (suggested && current === suggested) return true;
+  if (gatewayFitsSubnet(current, cidr)) return true;
+  const pfx = cidrPrefixLen(cidr);
+  // Off-link шлюз: адрес /32 или /31, шлюз в другой сети, но на том же интерфейсе.
+  if (pfx !== null && pfx >= 31) return true;
+  return false;
+}
+
 function autoFillGateway(gwInput, selectedIp, selectedMeta = null) {
-  const auto = (selectedMeta && selectedMeta.suggested_gw) || guessGateway(selectedIp);
+  const cidr = selectedMeta && selectedMeta.cidr ? selectedMeta.cidr : "";
+  const auto = (selectedMeta && selectedMeta.suggested_gw) || guessGateway(selectedIp, cidr);
   const current = gwInput.value.trim();
   const prevAuto = gwInput.dataset.autoValue || "";
   const untouched = current === "" || current === prevAuto;
-  const invalidForSubnet = selectedMeta && selectedMeta.cidr ? !gatewayFitsSubnet(current, selectedMeta.cidr) : false;
-  if (untouched || invalidForSubnet) {
+  const invalid = current !== "" && !gatewayAcceptable(current, cidr, auto);
+  if (untouched || invalid) {
     gwInput.value = auto;
   }
   gwInput.dataset.autoValue = auto;
@@ -2255,12 +2284,18 @@ async function initNetworkForm(state) {
     }
     if (cfg.egress_ip) $("egressIp").value = cfg.egress_ip;
     if (typeof cfg.egress_gw === "string") $("egressGw").value = cfg.egress_gw;
+    if (!$("egressGw").value.trim()) {
+      autoFillGateway($("egressGw"), $("egressIp").value, ipv4MetaForDevice(ifaces, $("egressDev").value, $("egressIp").value));
+    }
     if (cfg.ingress_dev) {
       $("ingressDev").value = cfg.ingress_dev;
       $("ingressDev").dispatchEvent(new Event("change"));
     }
     if (cfg.ingress_ip) $("ingressIp").value = cfg.ingress_ip;
     if (typeof cfg.ingress_gw === "string") $("ingressGw").value = cfg.ingress_gw;
+    if (!$("ingressGw").value.trim()) {
+      autoFillGateway($("ingressGw"), $("ingressIp").value, ipv4MetaForDevice(ifaces, $("ingressDev").value, $("ingressIp").value));
+    }
     const fw = cfg.firewall || {};
     $("ifaceFwEgressPorts").value = Array.isArray(fw.egress_tcp_ports) ? fw.egress_tcp_ports.join(", ") : "";
     $("ifaceFwIngressPorts").value = Array.isArray(fw.ingress_tcp_ports) ? fw.ingress_tcp_ports.join(", ") : "";
