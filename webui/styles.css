@@ -1,16 +1,16 @@
 :root {
-  --bg: #e8dfd2;
-  --panel: #f7f1e8;
-  --panel2: #efe6d8;
-  --border: #d4c6b4;
-  --text: #1c1612;
-  --muted: #6a5f54;
-  --accent: #c45c2a;
-  --accent2: #8a3d1c;
+  --bg: #e4e9ed;
+  --panel: #f4f7f8;
+  --panel2: #e7edf0;
+  --border: #c5d0d6;
+  --text: #1b242b;
+  --muted: #5b6770;
+  --accent: #5d8a74;
+  --accent2: #3f6a58;
   --danger: #b4232c;
   --ok: #2c7a56;
   --warn: #b7791f;
-  --shadow: 0 18px 40px rgba(40, 28, 18, 0.12);
+  --shadow: 0 18px 40px rgba(28, 38, 46, 0.12);
   --radius: 16px;
   --radius2: 22px;
   --font: Inter, "Noto Sans", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu,
@@ -42,8 +42,8 @@ body::before {
   inset: 0;
   pointer-events: none;
   z-index: -1;
-  background: radial-gradient(900px 520px at 12% -8%, rgba(196, 92, 42, 0.14), transparent 55%),
-    radial-gradient(780px 480px at 92% 0%, rgba(138, 61, 28, 0.1), transparent 50%),
+  background: radial-gradient(900px 520px at 12% -8%, rgba(93, 138, 116, 0.14), transparent 55%),
+    radial-gradient(780px 480px at 92% 0%, rgba(63, 106, 88, 0.1), transparent 50%),
     var(--bg);
 }
 

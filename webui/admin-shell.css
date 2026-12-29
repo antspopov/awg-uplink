@@ -1,26 +1,26 @@
-/* Warm ink and copper management shell. Layout, auth, and controls stay the same. */
+/* Cool graphite and sage management shell. Layout, auth, and controls stay the same. */
 
 :root {
-  --bg: #e8dfd2;
-  --panel: #f7f1e8;
-  --panel2: #efe6d8;
-  --border: #d4c6b4;
-  --text: #1c1612;
-  --muted: #6a5f54;
-  --accent: #c45c2a;
-  --accent2: #8a3d1c;
+  --bg: #e4e9ed;
+  --panel: #f4f7f8;
+  --panel2: #e7edf0;
+  --border: #c5d0d6;
+  --text: #1b242b;
+  --muted: #5b6770;
+  --accent: #5d8a74;
+  --accent2: #3f6a58;
   --danger: #b4232c;
   --ok: #2c7a56;
   --warn: #b7791f;
-  --shadow: 0 14px 36px rgba(40, 28, 18, 0.1);
-  --ink: #1a1512;
-  --ink-2: #241e1a;
-  --cream: #f7f1e8;
-  --cream-2: #fffaf3;
-  --line: #d8cbb8;
-  --copper: #c45c2a;
-  --copper-deep: #8a3d1c;
-  --copper-soft: #f3e0d2;
+  --shadow: 0 14px 36px rgba(28, 38, 46, 0.1);
+  --ink: #23292f;
+  --ink-2: #2c333a;
+  --cream: #f4f7f8;
+  --cream-2: #fbfcfd;
+  --line: #c9d3d9;
+  --sage: #5d8a74;
+  --sage-deep: #3f6a58;
+  --sage-soft: #d7e6de;
   --radius: 16px;
   --radius2: 22px;
 }
@@ -33,22 +33,22 @@ body {
 
 body::before {
   background:
-    radial-gradient(920px 520px at 8% -12%, rgba(196, 92, 42, 0.16), transparent 58%),
+    radial-gradient(920px 520px at 8% -12%, rgba(93, 138, 116, 0.16), transparent 58%),
     radial-gradient(700px 420px at 100% 0%, rgba(47, 92, 74, 0.08), transparent 52%),
     var(--bg);
 }
 
 .login-page {
   background:
-    radial-gradient(720px 420px at 50% -10%, rgba(196, 92, 42, 0.18), transparent 60%),
-    linear-gradient(180deg, #221c18 0%, #2a221c 42%, var(--bg) 42%);
+    radial-gradient(720px 420px at 50% -10%, rgba(93, 138, 116, 0.18), transparent 60%),
+    linear-gradient(180deg, #2a3138 0%, #313940 42%, var(--bg) 42%);
 }
 
 .login-card {
   background: var(--cream);
   color: var(--text);
-  border: 1px solid rgba(255, 250, 243, 0.35);
-  box-shadow: 0 24px 60px rgba(20, 14, 10, 0.28);
+  border: 1px solid rgba(251, 252, 253, 0.35);
+  box-shadow: 0 24px 60px rgba(22, 30, 36, 0.28);
   padding: 22px 22px 20px;
 }
 
@@ -66,9 +66,9 @@ body::before {
 }
 
 .topbar {
-  background: linear-gradient(180deg, #221c18, #1a1512);
-  border-bottom: 1px solid rgba(247, 241, 232, 0.08);
-  box-shadow: 0 10px 28px rgba(20, 14, 10, 0.18);
+  background: linear-gradient(180deg, #2a3138, #23292f);
+  border-bottom: 1px solid rgba(236, 242, 244, 0.08);
+  box-shadow: 0 10px 28px rgba(22, 30, 36, 0.18);
   padding: 12px 20px;
   color: var(--cream);
   flex-wrap: nowrap;
@@ -84,37 +84,37 @@ body::before {
 
 .topbar .title,
 .topbar .brand-text .title {
-  color: #fff8ef;
+  color: #f4f7f6;
   letter-spacing: -0.02em;
 }
 
 .topbar .subtitle {
-  color: rgba(247, 241, 232, 0.62);
+  color: rgba(236, 242, 244, 0.62);
 }
 
 .logo {
   width: 46px;
   height: 46px;
   border-radius: 14px;
-  color: #fff8ef;
-  background: linear-gradient(145deg, #d56a36, #8a3d1c);
-  box-shadow: 0 10px 22px rgba(196, 92, 42, 0.32);
+  color: #f4f7f6;
+  background: linear-gradient(145deg, #6f9b84, #3f6a58);
+  box-shadow: 0 10px 22px rgba(93, 138, 116, 0.32);
 }
 
 .logo__divider {
-  background: rgba(255, 248, 239, 0.55);
+  background: rgba(244, 247, 246, 0.55);
   box-shadow: none;
 }
 
 .topbar .btn {
   background: transparent;
-  color: #fff8ef;
-  border-color: rgba(247, 241, 232, 0.22);
+  color: #f4f7f6;
+  border-color: rgba(236, 242, 244, 0.22);
 }
 
 .topbar .btn:hover {
-  background: rgba(247, 241, 232, 0.08);
-  border-color: rgba(247, 241, 232, 0.38);
+  background: rgba(236, 242, 244, 0.08);
+  border-color: rgba(236, 242, 244, 0.38);
 }
 
 .topbar-notice {
@@ -130,7 +130,7 @@ body::before {
 }
 
 .topbar-notice--update {
-  background: rgba(196, 92, 42, 0.18);
+  background: rgba(93, 138, 116, 0.18);
   border-color: rgba(232, 176, 132, 0.4);
 }
 
@@ -141,9 +141,9 @@ body::before {
 
 .topbar-notice .btn,
 .topbar-notice .btn--ghost {
-  background: rgba(255, 248, 239, 0.1);
-  color: #fff8ef;
-  border-color: rgba(255, 248, 239, 0.24);
+  background: rgba(244, 247, 246, 0.1);
+  color: #f4f7f6;
+  border-color: rgba(244, 247, 246, 0.24);
 }
 
 .title,
@@ -224,13 +224,13 @@ input[type="password"]:focus,
 input[type="number"]:focus,
 select:focus,
 textarea:focus {
-  border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(196, 92, 42, 0.16);
+  border-color: var(--sage);
+  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.16);
 }
 
 select {
-  background-image: linear-gradient(45deg, transparent 50%, #6a5f54 50%),
-    linear-gradient(135deg, #6a5f54 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, #5b6770 50%),
+    linear-gradient(135deg, #5b6770 50%, transparent 50%);
   background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%;
   background-size: 6px 6px, 6px 6px;
   background-repeat: no-repeat;
@@ -260,15 +260,15 @@ select:disabled option {
   gap: 4px;
   padding: 18px 12px 24px;
   min-height: calc(100vh - 78px);
-  border-right: 1px solid rgba(247, 241, 232, 0.06);
-  background: linear-gradient(180deg, #1c1714, #15110f);
+  border-right: 1px solid rgba(236, 242, 244, 0.06);
+  background: linear-gradient(180deg, #242b31, #1c2227);
 }
 
 .admin-nav__btn {
   appearance: none;
   border: 0;
   background: transparent;
-  color: rgba(247, 241, 232, 0.78);
+  color: rgba(236, 242, 244, 0.78);
   text-align: left;
   padding: 11px 14px;
   border-radius: 12px;
@@ -280,15 +280,15 @@ select:disabled option {
 }
 
 .admin-nav__btn:hover:not(:disabled):not(.is-active) {
-  background: rgba(247, 241, 232, 0.06);
-  color: #fff8ef;
+  background: rgba(236, 242, 244, 0.06);
+  color: #f4f7f6;
 }
 
 .admin-nav__btn.is-active {
-  background: linear-gradient(135deg, rgba(196, 92, 42, 0.28), rgba(196, 92, 42, 0.12));
-  color: #ffd8c4;
+  background: linear-gradient(135deg, rgba(93, 138, 116, 0.28), rgba(93, 138, 116, 0.12));
+  color: #d5eadf;
   font-weight: 650;
-  box-shadow: inset 3px 0 0 #d56a36;
+  box-shadow: inset 3px 0 0 #6f9b84;
 }
 
 .admin-nav__btn:disabled {
@@ -342,14 +342,14 @@ select:disabled option {
 .metric-card,
 .tunnel-panel {
   border-radius: 18px;
-  border: 1px solid rgba(212, 198, 180, 0.9);
+  border: 1px solid rgba(197, 208, 214, 0.9);
 }
 
 .metric-card {
   padding: 14px 14px 12px;
   min-height: 108px;
   background:
-    linear-gradient(180deg, #fffaf3, #f7f1e8);
+    linear-gradient(180deg, #fbfcfd, #f4f7f8);
 }
 
 .metric-title {
@@ -376,11 +376,11 @@ select:disabled option {
 
 .metric-bar {
   height: 7px;
-  background: #eadfce;
+  background: #d5dee3;
 }
 
 .metric-bar-fill {
-  background: linear-gradient(90deg, #d56a36, #8a3d1c);
+  background: linear-gradient(90deg, #6f9b84, #3f6a58);
 }
 
 .metric-corner {
@@ -417,28 +417,28 @@ select:disabled option {
 
 .btn:hover:not([disabled]) {
   background: #fff;
-  border-color: #c4b49e;
+  border-color: #b7c3ca;
   transform: translateY(-1px);
 }
 
 .btn--primary,
 .routing-mode-btn.is-active {
-  background: linear-gradient(180deg, #d56a36, #b85024);
-  color: #fff8ef;
-  border-color: #b85024;
-  box-shadow: 0 8px 18px rgba(184, 80, 36, 0.22);
+  background: linear-gradient(180deg, #6f9b84, #4d7764);
+  color: #f4f7f6;
+  border-color: #4d7764;
+  box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22);
 }
 
 .btn--primary:hover:not([disabled]),
 .routing-mode-btn.is-active:hover:not([disabled]) {
-  background: linear-gradient(180deg, #de7540, #c45c2a);
-  border-color: #c45c2a;
-  color: #fff8ef;
+  background: linear-gradient(180deg, #7aa58f, #5d8a74);
+  border-color: #5d8a74;
+  color: #f4f7f6;
 }
 
 .btn--danger,
 .mini-btn--danger {
-  color: #fff8ef;
+  color: #f4f7f6;
   background: #b4232c;
   border-color: #b4232c;
 }
@@ -451,17 +451,17 @@ select:disabled option {
 
 .switch,
 .toggle-switch-slider {
-  background: #e4d8c8;
-  border-color: #d0c1ad;
+  background: #d5dee3;
+  border-color: #c0ccd3;
 }
 
 .switch::after {
-  background: #fffaf3;
-  box-shadow: 0 1px 3px rgba(40, 28, 18, 0.2);
+  background: #fbfcfd;
+  box-shadow: 0 1px 3px rgba(28, 38, 46, 0.2);
 }
 
 .toggle-switch-slider::before {
-  background: #fffaf3;
+  background: #fbfcfd;
 }
 
 .switch.is-on,
@@ -492,7 +492,7 @@ select:disabled option {
 
 .modal-overlay,
 .busy-overlay {
-  background: rgba(26, 21, 18, 0.48);
+  background: rgba(27, 36, 43, 0.48);
 }
 
 .modal-head,
@@ -508,7 +508,7 @@ select:disabled option {
 }
 
 .webui-update-commit code {
-  color: var(--copper-deep);
+  color: var(--sage-deep);
 }
 
 .iface-config-gate__overlay-text {
@@ -539,8 +539,8 @@ select:disabled option {
 }
 
 .tunnel-panel.is-active {
-  border-color: rgba(196, 92, 42, 0.55);
-  box-shadow: 0 0 0 3px rgba(196, 92, 42, 0.1), var(--shadow);
+  border-color: rgba(93, 138, 116, 0.55);
+  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.1), var(--shadow);
 }
 
 .tunnel-ifname,
@@ -549,9 +549,9 @@ select:disabled option {
 }
 
 .tunnel-proto-badge {
-  border-color: rgba(196, 92, 42, 0.35);
-  color: var(--copper-deep);
-  background: var(--copper-soft);
+  border-color: rgba(93, 138, 116, 0.35);
+  color: var(--sage-deep);
+  background: var(--sage-soft);
 }
 
 .tunnel-proto-badge.is-31 {
@@ -567,9 +567,9 @@ select:disabled option {
 }
 
 .tunnel-import-btn.is-ready:not([disabled]) {
-  border-color: var(--copper);
-  color: var(--copper-deep);
-  box-shadow: 0 0 0 3px rgba(196, 92, 42, 0.14);
+  border-color: var(--sage);
+  color: var(--sage-deep);
+  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.14);
 }
 
 .mt-health-row {
@@ -605,9 +605,9 @@ select:disabled option {
 }
 
 .btn--primary[disabled] {
-  background: #c98968;
-  border-color: #c98968;
-  color: #fff8ef;
+  background: #8aada0;
+  border-color: #8aada0;
+  color: #f4f7f6;
   box-shadow: none;
 }
 
@@ -630,8 +630,8 @@ select:disabled option {
 }
 
 .busy-spinner {
-  border-color: #eadfce;
-  border-top-color: var(--copper);
+  border-color: #d5dee3;
+  border-top-color: var(--sage);
 }
 
 .footer {
@@ -671,7 +671,7 @@ select:disabled option {
     padding: 10px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
-    background: #f3ebe1;
+    background: #e7eef1;
   }
 
   .admin-nav__btn {
@@ -684,15 +684,15 @@ select:disabled option {
   }
 
   .admin-nav__btn:hover:not(:disabled):not(.is-active) {
-    background: #fffaf3;
+    background: #fbfcfd;
     color: var(--text);
   }
 
   .admin-nav__btn.is-active {
-    background: var(--copper);
-    color: #fff8ef;
+    background: var(--sage);
+    color: #f4f7f6;
     box-shadow: none;
-    border-color: var(--copper);
+    border-color: var(--sage);
   }
 
   .content {
