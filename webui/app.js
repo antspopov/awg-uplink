@@ -366,10 +366,12 @@ function openModal() {
   const ov = $("importModalOverlay");
   ov.classList.remove("hidden");
   ov.setAttribute("aria-hidden", "false");
+  resetTunnelQrScanUi();
   $("confText").focus();
 }
 
 function closeModal() {
+  stopTunnelQrScan();
   const ov = $("importModalOverlay");
   ov.classList.add("hidden");
   ov.setAttribute("aria-hidden", "true");
@@ -736,6 +738,237 @@ function applyTunnelsConfigToForm(cfg) {
   }
 }
 
+const AMNEZIA_QR_MAGIC = 1984;
+let tunnelQrScan = {
+  stream: null,
+  raf: 0,
+  running: false,
+  chunks: null,
+  chunksTotal: 0,
+  jsQrPromise: null,
+};
+
+function setTunnelQrStatus(text) {
+  const el = document.getElementById("importQrStatus");
+  if (el) el.textContent = text;
+}
+
+function resetTunnelQrScanUi() {
+  stopTunnelQrScan();
+  setTunnelQrStatus("Камера нужна только для сканирования QR. Если камеры нет, вставьте текст или выберите файл.");
+}
+
+function loadTunnelQrDecoder() {
+  if (typeof window.jsQR === "function") return Promise.resolve(window.jsQR);
+  if (tunnelQrScan.jsQrPromise) return tunnelQrScan.jsQrPromise;
+  tunnelQrScan.jsQrPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `${basePath()}vendor/jsQR.min.js`;
+    script.async = true;
+    script.onload = () => {
+      if (typeof window.jsQR === "function") resolve(window.jsQR);
+      else reject(new Error("QR decoder missing"));
+    };
+    script.onerror = () => reject(new Error("QR decoder load failed"));
+    document.head.appendChild(script);
+  });
+  return tunnelQrScan.jsQrPromise;
+}
+
+function decodeBase64UrlToBytes(text) {
+  const compact = String(text || "").replace(/\s+/g, "");
+  if (!compact) return null;
+  const pad = "=".repeat((4 - (compact.length % 4)) % 4);
+  try {
+    const bin = atob(compact.replace(/-/g, "+").replace(/_/g, "/") + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function bytesToVpnUri(bytes) {
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return `vpn://${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")}`;
+}
+
+function parseAmneziaQrChunk(text) {
+  const bytes = decodeBase64UrlToBytes(text);
+  if (!bytes || bytes.length < 8) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getInt16(0, false) !== AMNEZIA_QR_MAGIC) return null;
+  const chunksTotal = bytes[2];
+  const chunkId = bytes[3];
+  if (!chunksTotal || chunkId >= chunksTotal) return null;
+  const len = view.getUint32(4, false);
+  if (len === 0xffffffff) return { chunksTotal, chunkId, payload: new Uint8Array() };
+  if (8 + len > bytes.length) return null;
+  return { chunksTotal, chunkId, payload: bytes.slice(8, 8 + len) };
+}
+
+function looksLikeTunnelImportText(text) {
+  const s = String(text || "").trim();
+  if (!s) return false;
+  if (/^vpn:\/\//i.test(s)) return true;
+  return s.includes("[Interface]") && s.includes("[Peer]");
+}
+
+function applyScannedTunnelText(text) {
+  $("confText").value = text;
+  setTunnelQrStatus("QR-код считан. Проверьте текст и нажмите «Сохранить в форме».");
+  stopTunnelQrScan({ keepStatus: true });
+}
+
+function handleScannedQrPayload(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return false;
+  if (looksLikeTunnelImportText(text)) {
+    applyScannedTunnelText(text);
+    return true;
+  }
+  const chunk = parseAmneziaQrChunk(text);
+  if (!chunk) {
+    setTunnelQrStatus("QR-код не похож на конфиг туннеля или строку AmneziaVPN. Наведите камеру ещё раз.");
+    return false;
+  }
+  if (!tunnelQrScan.chunks || tunnelQrScan.chunksTotal !== chunk.chunksTotal) {
+    tunnelQrScan.chunks = {};
+    tunnelQrScan.chunksTotal = chunk.chunksTotal;
+  }
+  tunnelQrScan.chunks[chunk.chunkId] = chunk.payload;
+  const got = Object.keys(tunnelQrScan.chunks).length;
+  if (got < chunk.chunksTotal) {
+    setTunnelQrStatus(`Считан фрагмент QR ${got} из ${chunk.chunksTotal}. Покажите следующий код.`);
+    return false;
+  }
+  const parts = [];
+  let total = 0;
+  for (let i = 0; i < chunk.chunksTotal; i += 1) {
+    const part = tunnelQrScan.chunks[i];
+    if (!part) {
+      setTunnelQrStatus(`Считан фрагмент QR ${got} из ${chunk.chunksTotal}. Покажите следующий код.`);
+      return false;
+    }
+    parts.push(part);
+    total += part.length;
+  }
+  const assembled = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    assembled.set(part, offset);
+    offset += part.length;
+  }
+  applyScannedTunnelText(bytesToVpnUri(assembled));
+  return true;
+}
+
+function stopTunnelQrScan(opts = null) {
+  const keepStatus = Boolean(opts && opts.keepStatus);
+  tunnelQrScan.running = false;
+  if (tunnelQrScan.raf) {
+    cancelAnimationFrame(tunnelQrScan.raf);
+    tunnelQrScan.raf = 0;
+  }
+  if (tunnelQrScan.stream) {
+    for (const track of tunnelQrScan.stream.getTracks()) track.stop();
+    tunnelQrScan.stream = null;
+  }
+  const video = document.getElementById("importQrVideo");
+  if (video) video.srcObject = null;
+  const wrap = document.getElementById("importQrVideoWrap");
+  if (wrap) wrap.classList.add("hidden");
+  const stopBtn = document.getElementById("importModalScanStopBtn");
+  if (stopBtn) stopBtn.classList.add("hidden");
+  const scanBtn = document.getElementById("importModalScanBtn");
+  if (scanBtn) scanBtn.disabled = false;
+  tunnelQrScan.chunks = null;
+  tunnelQrScan.chunksTotal = 0;
+  if (!keepStatus) {
+    setTunnelQrStatus("Камера нужна только для сканирования QR. Если камеры нет, вставьте текст или выберите файл.");
+  }
+}
+
+function cameraUnavailableMessage(err) {
+  const name = err && err.name ? String(err.name) : "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Нет разрешения на камеру. Разрешите доступ к камере по HTTPS в браузере или вставьте конфиг текстом / выберите файл.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "Камера не найдена. Вставьте конфиг текстом или выберите файл.";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Камера занята другим приложением. Закройте его или вставьте конфиг текстом / выберите файл.";
+  }
+  return "Не удалось включить камеру. Вставьте конфиг текстом или выберите файл.";
+}
+
+async function startTunnelQrScan() {
+  if (tunnelQrScan.running) return;
+  if (!window.isSecureContext) {
+    setTunnelQrStatus(
+      "Камера доступна только по HTTPS. Откройте панель по HTTPS либо вставьте конфиг текстом или выберите файл."
+    );
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    setTunnelQrStatus("Браузер не даёт доступ к камере. Вставьте конфиг текстом или выберите файл.");
+    return;
+  }
+  const scanBtn = document.getElementById("importModalScanBtn");
+  const stopBtn = document.getElementById("importModalScanStopBtn");
+  const wrap = document.getElementById("importQrVideoWrap");
+  const video = document.getElementById("importQrVideo");
+  const canvas = document.getElementById("importQrCanvas");
+  if (!video || !canvas) return;
+  if (scanBtn) scanBtn.disabled = true;
+  setTunnelQrStatus("Запрашиваем доступ к камере…");
+  try {
+    await loadTunnelQrDecoder();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: "environment" } },
+    });
+    tunnelQrScan.stream = stream;
+    tunnelQrScan.running = true;
+    tunnelQrScan.chunks = null;
+    tunnelQrScan.chunksTotal = 0;
+    video.srcObject = stream;
+    video.setAttribute("playsinline", "true");
+    video.muted = true;
+    await video.play();
+    if (wrap) wrap.classList.remove("hidden");
+    if (stopBtn) stopBtn.classList.remove("hidden");
+    setTunnelQrStatus("Наведите камеру на QR-код конфига или строки AmneziaVPN.");
+    const tick = () => {
+      if (!tunnelQrScan.running) return;
+      if (video.readyState >= 2 && video.videoWidth && video.videoHeight) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const decoded = window.jsQR(image.data, image.width, image.height, {
+            inversionAttempts: "dontInvert",
+          });
+          if (decoded && decoded.data) handleScannedQrPayload(decoded.data);
+        }
+      }
+      if (tunnelQrScan.running) tunnelQrScan.raf = requestAnimationFrame(tick);
+    };
+    tunnelQrScan.raf = requestAnimationFrame(tick);
+  } catch (err) {
+    stopTunnelQrScan({ keepStatus: true });
+    setTunnelQrStatus(cameraUnavailableMessage(err));
+  }
+}
+
 function initDualTunnels(state) {
   state.importTunnelId = "tunnel1";
   state.tunnelDraft = { tunnel1: { importMode: "", confText: "" }, tunnel2: { importMode: "", confText: "" } };
@@ -764,6 +997,12 @@ function initDualTunnels(state) {
     draft.importMode = "text";
     closeModal();
     renderTunnelImportHelp(state, tid);
+  });
+  $("importModalScanBtn").addEventListener("click", () => {
+    startTunnelQrScan();
+  });
+  $("importModalScanStopBtn").addEventListener("click", () => {
+    stopTunnelQrScan();
   });
 
   for (const btn of document.querySelectorAll(".tunnel-choose-file")) {

@@ -996,9 +996,20 @@
             <label>Вставьте содержимое exported.conf или строку AmneziaVPN</label>
             <textarea id="confText" rows="12" placeholder="[Interface]&#10;...&#10;или vpn://..."></textarea>
             <div class="help">
-              Можно вставить текст .conf или строку vpn:// из приложения AmneziaVPN.
+              Можно вставить текст .conf, строку vpn:// из приложения AmneziaVPN или отсканировать QR-код камерой.
               Текст остаётся в форме, пока вы не нажмёте «Импорт». Импорт записывает конфиг туннеля на сервер.
             </div>
+          </div>
+          <div class="tunnel-qr-scan">
+            <div class="tunnel-qr-scan-actions">
+              <button class="btn" type="button" id="importModalScanBtn">Сканировать QR</button>
+              <button class="btn hidden" type="button" id="importModalScanStopBtn">Остановить камеру</button>
+            </div>
+            <div class="tunnel-qr-video-wrap hidden" id="importQrVideoWrap">
+              <video id="importQrVideo" class="tunnel-qr-video" playsinline muted autoplay></video>
+              <canvas id="importQrCanvas" class="hidden" aria-hidden="true"></canvas>
+            </div>
+            <div class="help" id="importQrStatus">Камера нужна только для сканирования QR. Если камеры нет, вставьте текст или выберите файл.</div>
           </div>
         </div>
         <div class="modal-actions">
@@ -1159,7 +1170,7 @@
     </div>
 
     <script src="./config.js"></script>
-    <script src="./app.js?v=20261229-28"></script>
+    <script src="./app.js?v=20261229-30"></script>
   </body>
 </html>
 
