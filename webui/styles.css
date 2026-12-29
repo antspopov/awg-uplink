@@ -1,20 +1,20 @@
 :root {
-  --bg: #0b1020;
-  --panel: rgba(255, 255, 255, 0.06);
-  --panel2: rgba(255, 255, 255, 0.08);
-  --border: rgba(255, 255, 255, 0.12);
-  --text: rgba(255, 255, 255, 0.92);
-  --muted: rgba(255, 255, 255, 0.62);
-  --accent: #6ae4ff;
-  --accent2: #8b5cf6;
-  --danger: #fb7185;
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --shadow: 0 18px 55px rgba(0, 0, 0, 0.45);
-  --radius: 14px;
-  --radius2: 18px;
-  --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell,
-    Noto Sans, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+  --bg: #e8dfd2;
+  --panel: #f7f1e8;
+  --panel2: #efe6d8;
+  --border: #d4c6b4;
+  --text: #1c1612;
+  --muted: #6a5f54;
+  --accent: #c45c2a;
+  --accent2: #8a3d1c;
+  --danger: #b4232c;
+  --ok: #2c7a56;
+  --warn: #b7791f;
+  --shadow: 0 18px 40px rgba(40, 28, 18, 0.12);
+  --radius: 16px;
+  --radius2: 22px;
+  --font: Inter, "Noto Sans", ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu,
+    Cantarell, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
 }
 
 * {
@@ -42,9 +42,8 @@ body::before {
   inset: 0;
   pointer-events: none;
   z-index: -1;
-  background: radial-gradient(1200px 680px at 15% -10%, rgba(139, 92, 246, 0.35), transparent 55%),
-    radial-gradient(900px 600px at 85% 0%, rgba(106, 228, 255, 0.25), transparent 50%),
-    radial-gradient(1000px 700px at 50% 110%, rgba(52, 211, 153, 0.14), transparent 55%),
+  background: radial-gradient(900px 520px at 12% -8%, rgba(196, 92, 42, 0.14), transparent 55%),
+    radial-gradient(780px 480px at 92% 0%, rgba(138, 61, 28, 0.1), transparent 50%),
     var(--bg);
 }
 
