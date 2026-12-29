@@ -623,15 +623,115 @@ async function refreshAmneziaState() {
   }
 }
 
+let amneziaQrText = "";
+
+function amneziaQrPixelSize(kind) {
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  if (kind === "scan") {
+    return Math.max(280, Math.min(820, Math.floor(Math.min(vw - 64, vh - 220))));
+  }
+  return Math.max(280, Math.min(560, Math.floor(Math.min(vw - 72, vh * 0.58))));
+}
+
+function paintAmneziaQrCanvas(canvas, size) {
+  canvas.style.width = `${size}px`;
+  canvas.style.height = `${size}px`;
+}
+
+async function drawAmneziaQr(canvas, text, size) {
+  const QR = await loadNotifyQrLib();
+  const qr = typeof QR.create === "function" ? QR.create(text, { errorCorrectionLevel: "M" }) : null;
+  if (!qr || !qr.modules || typeof qr.modules.get !== "function") {
+    await QR.toCanvas(canvas, text, {
+      width: size,
+      margin: 4,
+      errorCorrectionLevel: "M",
+      color: { dark: "#000000", light: "#ffffff" },
+    });
+    paintAmneziaQrCanvas(canvas, size);
+    return;
+  }
+  const quiet = 4;
+  const modules = qr.modules.size;
+  const total = modules + quiet * 2;
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  const scale = Math.max(2, Math.floor((size * dpr) / total));
+  const pixel = total * scale;
+  canvas.width = pixel;
+  canvas.height = pixel;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, pixel, pixel);
+  ctx.fillStyle = "#000000";
+  for (let y = 0; y < modules; y += 1) {
+    for (let x = 0; x < modules; x += 1) {
+      if (!qr.modules.get(x, y)) continue;
+      ctx.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
+    }
+  }
+  const display = Math.max(1, Math.round(pixel / dpr));
+  paintAmneziaQrCanvas(canvas, display);
+}
+
 async function renderAmneziaQr(text) {
+  amneziaQrText = String(text || "");
   const canvas = $("amneziaConfigQrCanvas");
+  const err = $("amneziaConfigQrError");
+  const expandBtn = $("amneziaConfigQrExpandBtn");
+  const qrBtn = $("amneziaConfigQrBtn");
+  err.classList.add("hidden");
+  if (!amneziaQrText) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    expandBtn.disabled = true;
+    qrBtn.disabled = true;
+    return;
+  }
   try {
-    const QR = await loadNotifyQrLib();
-    await QR.toCanvas(canvas, text, { width: 220, margin: 1 });
+    await drawAmneziaQr(canvas, amneziaQrText, amneziaQrPixelSize("modal"));
+    expandBtn.disabled = false;
+    qrBtn.disabled = false;
+    const scanOpen = !$("amneziaQrScanOverlay").classList.contains("hidden");
+    if (scanOpen) await drawAmneziaQr($("amneziaConfigQrScanCanvas"), amneziaQrText, amneziaQrPixelSize("scan"));
   } catch {
     const ctx = canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    expandBtn.disabled = true;
+    qrBtn.disabled = true;
+    err.classList.remove("hidden");
   }
+}
+
+function closeAmneziaQrScan() {
+  const overlay = $("amneziaQrScanOverlay");
+  overlay.classList.add("hidden");
+  overlay.setAttribute("aria-hidden", "true");
+}
+
+async function openAmneziaQrScan() {
+  if (!amneziaQrText) return;
+  const overlay = $("amneziaQrScanOverlay");
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  try {
+    await drawAmneziaQr($("amneziaConfigQrScanCanvas"), amneziaQrText, amneziaQrPixelSize("scan"));
+  } catch {
+    closeAmneziaQrScan();
+    $("amneziaConfigQrError").classList.remove("hidden");
+  }
+}
+
+function clearAmneziaConfigModal() {
+  closeAmneziaQrScan();
+  amneziaQrText = "";
+  $("amneziaConfigText").value = "";
+  $("amneziaVpnUri").value = "";
+  const canvas = $("amneziaConfigQrCanvas");
+  const ctx = canvas.getContext("2d");
+  if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  $("amneziaConfigQrError").classList.add("hidden");
 }
 
 function initAmneziaPanel() {
@@ -716,14 +816,34 @@ function initAmneziaPanel() {
     }
   });
   $("amneziaConfigModalCloseBtn").addEventListener("click", () => {
-    $("amneziaConfigText").value = "";
-    $("amneziaVpnUri").value = "";
+    clearAmneziaConfigModal();
     closeModal("amneziaConfigModalOverlay");
   });
   $("amneziaConfigOkBtn").addEventListener("click", () => {
-    $("amneziaConfigText").value = "";
-    $("amneziaVpnUri").value = "";
+    clearAmneziaConfigModal();
     closeModal("amneziaConfigModalOverlay");
+  });
+  $("amneziaConfigQrBtn").addEventListener("click", () => {
+    openAmneziaQrScan().catch(() => {});
+  });
+  $("amneziaConfigQrExpandBtn").addEventListener("click", () => {
+    openAmneziaQrScan().catch(() => {});
+  });
+  $("amneziaQrScanCloseBtn").addEventListener("click", closeAmneziaQrScan);
+  $("amneziaQrScanDoneBtn").addEventListener("click", closeAmneziaQrScan);
+  $("amneziaQrScanOverlay").addEventListener("click", (ev) => {
+    if (ev.target === $("amneziaQrScanOverlay")) closeAmneziaQrScan();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if ($("amneziaQrScanOverlay").classList.contains("hidden")) return;
+    ev.preventDefault();
+    closeAmneziaQrScan();
+  });
+  window.addEventListener("resize", () => {
+    if (!amneziaQrText) return;
+    if ($("amneziaConfigModalOverlay").classList.contains("hidden")) return;
+    renderAmneziaQr(amneziaQrText).catch(() => {});
   });
   $("amneziaConfigCopyBtn").addEventListener("click", () => {
     const text = $("amneziaConfigText").value || "";

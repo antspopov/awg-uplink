@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-35" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-35" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-38" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-38" />
   </head>
   <body>
     <div class="app">
@@ -1378,15 +1378,21 @@
     </div>
 
     <div class="modal-overlay hidden" id="amneziaConfigModalOverlay" aria-hidden="true">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="amneziaConfigModalTitle">
+      <div class="modal modal--amnezia-config" role="dialog" aria-modal="true" aria-labelledby="amneziaConfigModalTitle">
         <div class="modal-head">
           <div class="modal-title" id="amneziaConfigModalTitle">Конфиг нового пользователя</div>
           <button class="icon-btn" id="amneziaConfigModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
         </div>
         <div class="modal-body">
           <div class="help">Скопируйте конфиг сейчас. Повторно закрытый ключ панель не показывает.</div>
-          <div class="amnezia-qr-wrap"><canvas id="amneziaConfigQrCanvas" width="220" height="220"></canvas></div>
-          <textarea id="amneziaConfigText" rows="14" readonly></textarea>
+          <div class="help">QR крупный и чёрно-белый: его можно считать телефоном с монитора. Нажмите код, чтобы открыть его на весь экран.</div>
+          <div class="amnezia-qr-wrap">
+            <button class="amnezia-qr-button" id="amneziaConfigQrBtn" type="button" aria-label="Открыть QR-код на весь экран">
+              <canvas id="amneziaConfigQrCanvas" width="560" height="560"></canvas>
+            </button>
+          </div>
+          <div class="help amnezia-qr-error hidden" id="amneziaConfigQrError">Не удалось построить QR-код. Скопируйте конфиг или строку vpn://.</div>
+          <textarea id="amneziaConfigText" rows="8" readonly></textarea>
           <div class="field">
             <label for="amneziaVpnUri">vpn://</label>
             <textarea id="amneziaVpnUri" rows="3" readonly></textarea>
@@ -1394,12 +1400,27 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="amneziaConfigCopyBtn" type="button">Копировать конфиг</button>
+          <button class="btn" id="amneziaConfigQrExpandBtn" type="button">QR на весь экран</button>
           <button class="btn btn--primary" id="amneziaConfigOkBtn" type="button">Готово</button>
         </div>
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-35"></script>
+    <div class="amnezia-qr-scan hidden" id="amneziaQrScanOverlay" aria-hidden="true">
+      <div class="amnezia-qr-scan-card" role="dialog" aria-modal="true" aria-labelledby="amneziaQrScanTitle">
+        <div class="amnezia-qr-scan-head">
+          <div class="modal-title" id="amneziaQrScanTitle">QR-код конфига</div>
+          <button class="icon-btn" id="amneziaQrScanCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="amnezia-qr-scan-help">Наведите камеру телефона на код. Белое поле вокруг — тихая зона для сканера.</p>
+        <div class="amnezia-qr-scan-plate">
+          <canvas id="amneziaConfigQrScanCanvas" width="720" height="720"></canvas>
+        </div>
+        <button class="btn" id="amneziaQrScanDoneBtn" type="button">Закрыть</button>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261229-38"></script>
   </body>
 </html>
 

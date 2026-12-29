@@ -2304,10 +2304,94 @@ textarea {
   padding: 8px;
 }
 
+.modal--amnezia-config {
+  width: min(760px, 100%);
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+}
+
+.modal--amnezia-config .modal-body {
+  overflow: auto;
+}
+
 .amnezia-qr-wrap {
   display: flex;
   justify-content: center;
-  margin: 8px 0 12px;
+  margin: 10px 0 12px;
+}
+
+.amnezia-qr-button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: #ffffff;
+  cursor: zoom-in;
+}
+
+.amnezia-qr-button:disabled {
+  cursor: default;
+}
+
+#amneziaConfigQrCanvas,
+#amneziaConfigQrScanCanvas {
+  display: block;
+  background: #ffffff;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.amnezia-qr-error {
+  color: var(--warn, #c9a227);
+}
+
+.amnezia-qr-scan {
+  position: fixed;
+  inset: 0;
+  z-index: 460;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: #ffffff;
+}
+
+.amnezia-qr-scan.hidden {
+  display: none;
+}
+
+.amnezia-qr-scan-card {
+  width: min(960px, 100%);
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  overflow: auto;
+}
+
+.amnezia-qr-scan-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.amnezia-qr-scan-help {
+  margin: 0;
+  color: #1c2834;
+  text-align: center;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.amnezia-qr-scan-plate {
+  padding: 12px;
+  background: #ffffff;
+}
+
+.amnezia-qr-scan .btn {
+  flex-shrink: 0;
 }
 
 #amneziaConfigText,
