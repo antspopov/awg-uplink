@@ -104,6 +104,12 @@ post_update_refresh_services() {
       systemctl restart "$timer" 2>/dev/null || true
     fi
   done
+  if [[ -x /usr/local/sbin/awg-uplink-mihomo-install.sh ]]; then
+    bash /usr/local/sbin/awg-uplink-mihomo-install.sh || log "mihomo install: предупреждение"
+  fi
+  if [[ -x /usr/local/sbin/awg-uplink-mihomo-apply.py ]]; then
+    python3 /usr/local/sbin/awg-uplink-mihomo-apply.py || log "mihomo apply: предупреждение"
+  fi
 }
 
 # ubuntu-fan (и аналоги) подключают bind-interfaces; наш zzz-awg-uplink-base.conf задаёт bind-dynamic → dnsmasq падает.
@@ -784,6 +790,9 @@ fi
 [[ -f "$LIB_SRC/awg-webui-iface-routing-apply.sh" ]] || die "missing iface script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-geo-ip-refresh.py" ]] || die "missing geo ip refresh script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-geo-domain-refresh.py" ]] || die "missing geo domain refresh script in lib/"
+[[ -f "$LIB_SRC/awg-uplink-mihomo-apply.py" ]] || die "missing mihomo apply script in lib/"
+[[ -f "$LIB_SRC/awg-uplink-mihomo-install.sh" ]] || die "missing mihomo install script in lib/"
+[[ -f "$SYSTEMD_SRC/awg-uplink-mihomo.service" ]] || die "missing mihomo unit in systemd/"
 [[ -f "$SYSTEMD_SRC/$WEBUI_SERVICE" ]] || die "missing $SYSTEMD_SRC/$WEBUI_SERVICE"
 [[ -f "$SYSTEMD_SRC/$IFACE_SERVICE" ]] || die "missing $SYSTEMD_SRC/$IFACE_SERVICE"
 [[ -f "$SYSTEMD_SRC/awg-uplink-geo-ip-refresh.service" ]] || die "missing geo ip refresh unit in systemd/"
@@ -839,6 +848,9 @@ log "Installing runtime source files..."
 install -m 755 "$LIB_SRC/awg-webui-iface-routing-apply.sh" "$APP_ROOT/lib/awg-webui-iface-routing-apply.sh"
 install -m 755 "$LIB_SRC/awg-uplink-geo-ip-refresh.py" "$APP_ROOT/lib/awg-uplink-geo-ip-refresh.py"
 install -m 755 "$LIB_SRC/awg-uplink-geo-domain-refresh.py" "$APP_ROOT/lib/awg-uplink-geo-domain-refresh.py"
+install -m 755 "$LIB_SRC/awg-uplink-mihomo-apply.py" "$APP_ROOT/lib/awg-uplink-mihomo-apply.py"
+install -m 755 "$LIB_SRC/awg-uplink-mihomo-install.sh" "$APP_ROOT/lib/awg-uplink-mihomo-install.sh"
+install -m 644 "$SYSTEMD_SRC/awg-uplink-mihomo.service" "$APP_ROOT/systemd/awg-uplink-mihomo.service"
 install -m 644 "$SYSTEMD_SRC/$IFACE_SERVICE" "$APP_ROOT/systemd/$IFACE_SERVICE"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-geo-ip-refresh.service" "$APP_ROOT/systemd/awg-uplink-geo-ip-refresh.service"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-geo-ip-refresh.timer" "$APP_ROOT/systemd/awg-uplink-geo-ip-refresh.timer"
@@ -866,6 +878,10 @@ log "Installing routing apply script..."
 install -m 755 "$LIB_SRC/awg-webui-iface-routing-apply.sh" /usr/local/sbin/awg-webui-iface-routing-apply.sh
 install -m 755 "$LIB_SRC/awg-uplink-geo-ip-refresh.py" /usr/local/sbin/awg-uplink-geo-ip-refresh.py
 install -m 755 "$LIB_SRC/awg-uplink-geo-domain-refresh.py" /usr/local/sbin/awg-uplink-geo-domain-refresh.py
+install -m 755 "$LIB_SRC/awg-uplink-mihomo-apply.py" /usr/local/sbin/awg-uplink-mihomo-apply.py
+install -m 755 "$LIB_SRC/awg-uplink-mihomo-install.sh" /usr/local/sbin/awg-uplink-mihomo-install.sh
+install -m 644 "$SYSTEMD_SRC/awg-uplink-mihomo.service" "/etc/systemd/system/awg-uplink-mihomo.service"
+bash /usr/local/sbin/awg-uplink-mihomo-install.sh
 install -m 755 "$LIB_SRC/awg-uplink-dns-refresh.py" /usr/local/sbin/awg-uplink-dns-refresh.py
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-dns-watch.py" /usr/local/sbin/awg-uplink-amnezia-dns-watch.py
 install -m 755 "$LIB_SRC/awg-uplink-dns-transport-lock.py" /usr/local/sbin/awg-uplink-dns-transport-lock.py
@@ -1030,6 +1046,8 @@ fi
 log "Configuring local DNS (systemd-resolved stub off, dnsmasq base, caches)..."
 install -d -m 755 /var/cache/dnscrypt-proxy
 install -d -m 755 /var/lib/awg-uplink/geo-domain
+install -d -m 755 /var/lib/awg-uplink/geo-ip
+install -d -m 755 /var/lib/awg-uplink/mihomo
 if id dnscrypt-proxy &>/dev/null; then
   chown dnscrypt-proxy:dnscrypt-proxy /var/cache/dnscrypt-proxy 2>/dev/null || true
 fi

@@ -1054,12 +1054,62 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
+const ADMIN_SCREENS = ["overview", "interfaces", "tunnels", "routing", "dns", "notify", "mtproto"];
+let requestedAdminScreen = "";
+
+function currentAdminScreen() {
+  const hash = String(location.hash || "").replace(/^#/, "");
+  if (ADMIN_SCREENS.includes(hash)) return hash;
+  if (ADMIN_SCREENS.includes(requestedAdminScreen)) return requestedAdminScreen;
+  return "overview";
+}
+
+function showAdminScreen(name) {
+  const locked = !(window.__awgState && window.__awgState.interfaceConfigReady);
+  let screen = ADMIN_SCREENS.includes(name) ? name : "overview";
+  requestedAdminScreen = screen;
+  const gated = document.querySelector(`.admin-nav__btn[data-screen="${screen}"]`);
+  const gatedWhileLocked = Boolean(locked && gated && gated.getAttribute("data-gated") === "1");
+  if (gatedWhileLocked) {
+    screen = "interfaces";
+  }
+  for (const el of document.querySelectorAll(".admin-screen")) {
+    el.classList.toggle("is-active", el.getAttribute("data-screen") === screen);
+  }
+  for (const btn of document.querySelectorAll(".admin-nav__btn")) {
+    btn.classList.toggle("is-active", btn.getAttribute("data-screen") === screen);
+  }
+  // Keep the requested hash until the interface gate opens, otherwise a later restore lands on Interfaces.
+  if (!gatedWhileLocked && location.hash !== `#${screen}`) {
+    history.replaceState(null, "", `#${screen}`);
+  }
+}
+
+function initAdminNav() {
+  const nav = document.getElementById("adminNav");
+  if (!nav) return;
+  nav.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".admin-nav__btn");
+    if (!btn || btn.disabled) return;
+    showAdminScreen(btn.getAttribute("data-screen"));
+  });
+  window.addEventListener("hashchange", () => showAdminScreen(currentAdminScreen()));
+  showAdminScreen(currentAdminScreen());
+}
+
 function setInterfaceConfigGateLocked(locked) {
   const gate = document.getElementById("ifaceConfigGate");
   const overlay = document.getElementById("ifaceConfigGateOverlay");
-  if (!gate || !overlay) return;
-  gate.classList.toggle("is-locked", Boolean(locked));
-  overlay.classList.toggle("hidden", !locked);
+  if (gate) gate.classList.toggle("is-locked", Boolean(locked));
+  if (overlay) overlay.classList.toggle("hidden", !locked);
+  for (const btn of document.querySelectorAll(".admin-nav__btn[data-gated='1']")) {
+    btn.disabled = Boolean(locked);
+    btn.title = locked ? "Сначала сохраните интерфейсы" : "";
+  }
+  if (locked) {
+    const active = document.querySelector(".admin-screen.is-active");
+    if (active && active.getAttribute("data-gated") === "1") showAdminScreen("interfaces");
+  }
 }
 
 
@@ -3118,6 +3168,7 @@ async function main() {
   }
 
   applyAppVersionLabels("");
+  initAdminNav();
   applyTunnelHealthDefaults();
   initDualTunnels(state);
   initAmneziaSetupBanner();
@@ -3130,6 +3181,7 @@ async function main() {
   setInterfaceConfigGateLocked(true);
 
   await initNetworkForm(state);
+  showAdminScreen(currentAdminScreen());
   initIfaceFirewallSync(state);
   await refreshTunnelsState(state);
   initRoutingPanel(state);

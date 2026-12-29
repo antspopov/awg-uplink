@@ -87,6 +87,10 @@ disable_matching_units() {
 	systemctl disable --now "awg-quick@${CANON_STEM}.service" 2>/dev/null || true
 	systemctl disable --now "awg-quick@awg-uplink-2.service" 2>/dev/null || true
 	systemctl disable --now awg-uplink-tunnel-failover.service 2>/dev/null || true
+	systemctl disable --now awg-uplink-mihomo.service 2>/dev/null || true
+	nft delete table ip awg_mihomo 2>/dev/null || true
+	ip rule del fwmark 30641 2>/dev/null || true
+	ip route flush table 209 2>/dev/null || true
 	systemctl disable --now ntfy.service 2>/dev/null || true
 	systemctl disable --now ntfy 2>/dev/null || true
 }
@@ -103,6 +107,7 @@ remove_unit_files() {
 		/etc/systemd/system/awg-uplink-geo-domain-refresh.timer \
 		/etc/systemd/system/awg-uplink-geo-domain-nft-rotate.service \
 		/etc/systemd/system/awg-uplink-geo-domain-nft-rotate.timer \
+		/etc/systemd/system/awg-uplink-mihomo.service \
 		/etc/systemd/system/awg-uplink-dns-refresh.service \
 		/etc/systemd/system/awg-uplink-dns-refresh.timer \
 		/etc/systemd/system/awg-uplink-amnezia-dns-watch.service \
@@ -185,6 +190,9 @@ rm -f -- \
 	/usr/local/sbin/awg-webui-iface-routing-apply.sh \
 	/usr/local/sbin/awg-uplink-geo-ip-refresh.py \
 	/usr/local/sbin/awg-uplink-geo-domain-refresh.py \
+	/usr/local/sbin/awg-uplink-mihomo-apply.py \
+	/usr/local/sbin/awg-uplink-mihomo-install.sh \
+	/usr/local/bin/mihomo \
 	/usr/local/sbin/awg-uplink-dns-refresh.py \
 	/usr/local/sbin/awg-uplink-amnezia-dns-watch.py \
 	/usr/local/sbin/awg-uplink-dns-transport-lock.py \
@@ -214,7 +222,7 @@ rm -f -- /etc/dnsmasq.d/zzz-awg-uplink-base.conf /etc/dnsmasq.d/awg-uplink-base.
 rm -f -- /etc/systemd/resolved.conf.d/awg-uplink-dns.conf
 
 log "прочие каталоги /var/lib/awg-uplink (geo-domain, quarantine dnsmasq)"
-rm -rf -- /var/lib/awg-uplink/geo-domain /var/lib/awg-uplink/dnsmasq-package-snippets
+rm -rf -- /var/lib/awg-uplink/geo-domain /var/lib/awg-uplink/geo-ip /var/lib/awg-uplink/mihomo /var/lib/awg-uplink/dnsmasq-package-snippets
 rmdir --ignore-fail-on-non-empty /var/lib/awg-uplink 2>/dev/null || true
 
 rm -f -- /run/awg-webui-ifaces.state 2>/dev/null || true

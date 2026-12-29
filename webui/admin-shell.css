@@ -1,0 +1,340 @@
+/* Light management shell on top of the existing panel styles. */
+
+:root {
+  --bg: #f4f6f8;
+  --panel: #ffffff;
+  --panel2: #f8fafc;
+  --border: #d7dee8;
+  --text: #1c2430;
+  --muted: #5c6b7a;
+  --accent: #0f6e8c;
+  --accent2: #3d5a80;
+  --danger: #c2414b;
+  --ok: #1f8a5b;
+  --warn: #b7791f;
+  --shadow: 0 10px 30px rgba(28, 36, 48, 0.08);
+}
+
+body {
+  color: var(--text);
+  background: var(--bg);
+}
+
+body::before {
+  background: var(--bg);
+}
+
+.login-card,
+.panel,
+.card,
+.modal,
+.metric-card,
+.tunnel-panel {
+  background: #fff;
+  color: var(--text);
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.94);
+  border-bottom-color: var(--border);
+}
+
+.title,
+.card-title,
+.panel-head h2,
+label,
+.metric-value,
+.metric-title,
+.help,
+.hint,
+.status-text,
+.subtitle,
+.footer,
+.login-page-version,
+.muted {
+  color: var(--text);
+}
+
+.hint,
+.help,
+.subtitle,
+.muted,
+.metric-sub,
+.metric-title,
+.actions-note {
+  color: var(--muted);
+}
+
+.field label,
+.dns-amnezia-watch-text,
+.notify-app-links label {
+  color: var(--text);
+}
+
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="file"],
+select,
+textarea,
+.dns-textarea,
+.notify-input {
+  background: #fff;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+select {
+  background-image: linear-gradient(45deg, transparent 50%, #5c6b7a 50%),
+    linear-gradient(135deg, #5c6b7a 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+}
+
+select option,
+select:disabled,
+select:disabled option {
+  background: #fff;
+  color: var(--text);
+}
+
+.metric-card {
+  background: #fff;
+}
+
+.metric-title,
+.metric-sub,
+.metric-corner {
+  color: var(--muted);
+}
+
+.metric-value {
+  color: var(--text);
+}
+
+.metric-corner {
+  background: #f4f6f8;
+  border-color: var(--border);
+}
+
+.btn {
+  background: #fff;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.btn--primary {
+  background: #0f6e8c;
+  color: #fff;
+  border-color: #0f6e8c;
+}
+
+.btn--danger {
+  color: #fff;
+  background: #c2414b;
+  border-color: #c2414b;
+}
+
+.admin-shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 0;
+  padding-top: 88px;
+  min-height: 100vh;
+}
+
+.admin-nav {
+  position: sticky;
+  top: 88px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 12px;
+  min-height: calc(100vh - 88px);
+  border-right: 1px solid var(--border);
+  background: #fff;
+}
+
+.admin-nav__btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.admin-nav__btn.is-active {
+  background: #e7f3f7;
+  color: #0f6e8c;
+  font-weight: 650;
+}
+
+.admin-nav__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.content {
+  padding-top: 18px;
+}
+
+.panel {
+  max-width: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 8px 8px 24px;
+}
+
+.admin-screen {
+  display: none;
+}
+
+.admin-screen.is-active {
+  display: block;
+}
+
+.iface-config-gate.is-locked .admin-screen.is-active {
+  pointer-events: none;
+  filter: grayscale(0.2);
+  opacity: 0.45;
+}
+
+.modal,
+.busy-overlay-card,
+.toast {
+  color: var(--text);
+  background: #fff;
+  border-color: var(--border);
+}
+
+.busy-text,
+.geo-toggle-label,
+.geo-ready-url,
+.geo-ready-status,
+.mtp-user-meta,
+.store-link,
+.mini-btn,
+.badge,
+.badge--muted {
+  color: var(--text);
+}
+
+.mini-btn,
+.badge,
+.switch,
+.geo-ready-item,
+.mtp-user-item,
+.mt-health-list,
+.store-link {
+  background: #fff;
+  border-color: var(--border);
+}
+
+.mini-btn--danger {
+  color: #fff;
+  background: #c2414b;
+  border-color: #c2414b;
+}
+
+.switch {
+  background: #e8eef3;
+}
+
+.switch::after {
+  background: #fff;
+  box-shadow: 0 0 0 1px #c5d0db;
+}
+
+.switch.is-on,
+.geo-switch.is-on {
+  background: #1f8a5b;
+  border-color: #1f8a5b;
+}
+
+.routing-mode-btn.is-active,
+.btn--primary {
+  background: #0f6e8c;
+  color: #fff;
+  border-color: #0f6e8c;
+}
+
+.store-link--play,
+.store-link--apple,
+.store-link--fdroid {
+  color: var(--text);
+  background: #f8fafc;
+}
+
+.modal,
+.busy-overlay-card {
+  background: #fff;
+}
+
+.modal-head {
+  border-bottom-color: var(--border);
+}
+
+.webui-update-version-list,
+.webui-update-changes {
+  color: var(--text);
+  background: #f8fafc;
+  border-color: var(--border);
+}
+
+.topbar-notice {
+  background: #fff5f5;
+  color: var(--text);
+}
+
+.topbar-notice__text,
+.topbar-notice__text strong,
+.iface-fw-toggle-text,
+.btn {
+  color: var(--text);
+}
+
+.btn--primary,
+.btn--danger {
+  color: #fff;
+}
+
+.topbar-notice--update {
+  background: #f0f9ff;
+}
+
+.iface-config-gate__overlay-text {
+  background: #fff5f5;
+  color: #9f1239;
+  border-color: #fecdd3;
+}
+
+@media (max-width: 860px) {
+  .admin-shell {
+    grid-template-columns: 1fr;
+    padding-top: 176px;
+  }
+
+  .admin-nav {
+    position: static;
+    top: auto;
+    z-index: 20;
+    flex-direction: row;
+    flex-wrap: wrap;
+    min-height: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .content {
+    padding-top: 12px;
+  }
+}

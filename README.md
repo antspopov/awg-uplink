@@ -214,8 +214,9 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 - Режимы **по IP** и/или **по доменам** (можно комбинировать в рамках выбранного сценария маршрутизации).
 - **Цель маршрута для «списковых» ресурсов:** туннель или egress (взаимно согласовано с базовым маршрутом по умолчанию — подсказки в UI).
 - **Готовые ссылки** на публичные списки (часть помечена как защищённая от удаления) + **свои include/exclude** построчно.
-- Кнопка **«Применить»** — сохраняет `georouting.json`, обновляет списки и связанные **nft/ip rule** на сервере (через фоновые задачи, при необходимости с оверлеем ожидания).
-- Для **доменного** режима важен работающий **DNS** и при доменной схеме — контейнер **AmneziaDNS** (см. DNS-панель и баннер про AmneziaVPN при отсутствии типичного Docker-стека).
+- Кнопка **«Применить»** — сохраняет `georouting.json`, обновляет списки и пересобирает конфигурацию **mihomo**.
+- Решение по спискам принимает mihomo. Домен берётся из DNS-сопоставления и сниффинга (HTTP, TLS SNI, QUIC). Ядерный туннель AmneziaWG не заменяется.
+- Для **доменного** режима по-прежнему важны DNS и контейнер **AmneziaDNS**.
 
 ### Настройка DNS
 
@@ -242,7 +243,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 
 ## English summary
 
-**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via nftables), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (HTTPS wizard, nginx, systemd). Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
+**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via mihomo), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (HTTPS wizard, nginx, systemd). Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
 
 ---
 

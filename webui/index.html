@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AWG Split Gate — управление</title>
     <base id="baseTag" href="./" />
-    <link rel="stylesheet" href="./styles.css?v=20260509-17" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-23" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-23" />
   </head>
   <body>
     <div class="app">
@@ -44,8 +45,20 @@
         </div>
       </header>
 
+
+      <div class="admin-shell">
+        <nav class="admin-nav" id="adminNav" aria-label="Разделы панели">
+          <button type="button" class="admin-nav__btn is-active" data-screen="overview">Обзор</button>
+          <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы</button>
+          <button type="button" class="admin-nav__btn" data-screen="tunnels" data-gated="1">Туннели</button>
+          <button type="button" class="admin-nav__btn" data-screen="routing" data-gated="1">Маршрутизация</button>
+          <button type="button" class="admin-nav__btn" data-screen="dns" data-gated="1">DNS</button>
+          <button type="button" class="admin-nav__btn" data-screen="notify" data-gated="1">Уведомления</button>
+          <button type="button" class="admin-nav__btn" data-screen="mtproto" data-gated="1">MTProto</button>
+        </nav>
       <main class="content">
         <section class="panel">
+          <div class="admin-screen is-active" data-screen="overview" id="screen-overview">
           <div class="panel-head">
             <h2>Мониторинг сервера</h2>
             <div class="hint">Обновление каждые 2 секунды (CPU, RAM, сеть, load, uptime).</div>
@@ -79,8 +92,9 @@
             </div>
           </div>
 
-          <div class="panel-sep"></div>
+          </div>
 
+          <div class="admin-screen" data-screen="interfaces" id="screen-interfaces">
           <div class="panel-head">
             <h2>Настройка интерфейсов</h2>
             <div class="hint">Настройка сетевых параметров сервера.</div>
@@ -194,10 +208,13 @@
               <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
               <div class="actions-note">Проверьте параметры перед сохранением.</div>
             </div>
-            <button class="btn" type="button" id="netplanOpenBtn">Edit netplan</button>
+            <button class="btn" type="button" id="netplanOpenBtn">Правка netplan</button>
+          </div>
+
           </div>
 
           <div id="ifaceConfigGate" class="iface-config-gate">
+          <div class="admin-screen" data-screen="tunnels" id="screen-tunnels" data-gated="1">
             <div class="card interface-tunnel-card">
               <div class="card-head">
                 <div class="card-title">Туннельные интерфейсы</div>
@@ -278,8 +295,9 @@
                 <button class="btn btn--primary" type="button" id="tunnelSettingsSaveBtn">Сохранить проверку связи</button>
               </div>
             </div>
-            <div class="panel-sep"></div>
+          </div>
 
+          <div class="admin-screen" data-screen="routing" id="screen-routing" data-gated="1">
           <div class="panel-head">
             <h2>Роутинг</h2>
             <div class="hint">Выбор режима маршрута по умолчанию.</div>
@@ -349,8 +367,8 @@
                       </div>
                     </div>
                     <div class="geo-list-grid">
-                      <button class="btn geo-list-btn" id="geoEditIpIncludeBtn" type="button">Include IP</button>
-                      <button class="btn geo-list-btn" id="geoEditIpExcludeBtn" type="button">Exclude IP</button>
+                      <button class="btn geo-list-btn" id="geoEditIpIncludeBtn" type="button">Включить IP</button>
+                      <button class="btn geo-list-btn" id="geoEditIpExcludeBtn" type="button">Исключить IP</button>
                     </div>
                   </div>
                   <div class="geo-col">
@@ -368,18 +386,19 @@
                       </div>
                     </div>
                     <div class="geo-list-grid">
-                      <button class="btn geo-list-btn" id="geoEditDomainIncludeBtn" type="button">Include домен</button>
-                      <button class="btn geo-list-btn" id="geoEditDomainExcludeBtn" type="button">Exclude домен</button>
+                      <button class="btn geo-list-btn" id="geoEditDomainIncludeBtn" type="button">Включить домен</button>
+                      <button class="btn geo-list-btn" id="geoEditDomainExcludeBtn" type="button">Исключить домен</button>
                     </div>
                   </div>
                 </div>
-                <div class="help">Можно включить оба режима одновременно.</div>
+                <div class="help">Можно включить оба режима одновременно. Списки классифицирует mihomo: домен берётся из DNS-сопоставления и из сниффинга (HTTP, TLS SNI, QUIC). Ядерные туннели AmneziaWG не заменяются.</div>
               </div>
             </fieldset>
           </div>
 
-          <div class="panel-sep"></div>
+          </div>
 
+          <div class="admin-screen" data-screen="dns" id="screen-dns" data-gated="1">
           <div class="panel-head">
             <div class="panel-head-left">
               <h2>Настройка DNS</h2>
@@ -475,7 +494,7 @@
               <div class="help dns-amnezia-watch-desc">
                 Нужна для снижения риска утечки DNS и чтобы запросы клиентов AmneziaVPN к контейнеру AmneziaDNS проходили
                 через ваш dnsmasq/dnscrypt на шлюзе docker-сети (обычно <code>172.29.172.1</code>). При режиме маршрутизации по
-                спискам доменов (georouting) опция включена и заблокирована: без неё доменная схема работает ненадёжно.
+                спискам доменов (georouting) опция включена и заблокирована: DNS остаётся одним из источников имени, рядом со сниффингом.
               </div>
               <div class="help dns-amnezia-watch-apphint">
                 В приложении Amnezia VPN на сервере должен быть установлен сервис AmneziaDNS (контейнер):
@@ -520,8 +539,9 @@
             </div>
           </div>
 
-          <div class="panel-sep"></div>
+          </div>
 
+          <div class="admin-screen" data-screen="notify" id="screen-notify" data-gated="1">
           <div class="panel-head">
             <div class="panel-head-left">
               <h2>Push-уведомления (ntfy)</h2>
@@ -649,8 +669,9 @@
             </div>
           </div>
 
-          <div class="panel-sep"></div>
+          </div>
 
+          <div class="admin-screen" data-screen="mtproto" id="screen-mtproto" data-gated="1">
           <div class="panel-head">
             <div class="panel-head-left">
               <h2>Настройка MTProto</h2>
@@ -677,7 +698,7 @@
                 </div>
                 <div class="users-head-right">
                   <div class="users-meta" id="mtpUsersMeta">-- users · sessions --/-- · unassigned --</div>
-                  <button class="btn" id="mtpOpenAddUserBtn" type="button">+ Add User</button>
+                  <button class="btn" id="mtpOpenAddUserBtn" type="button">Добавить пользователя</button>
                 </div>
               </div>
               <div class="mtp-users-list" id="mtpUsersBody"></div>
@@ -686,7 +707,7 @@
             <div class="card">
               <div class="card-head">
                 <div class="users-head-left">
-                  <div class="card-title">Masking health</div>
+                  <div class="card-title">Состояние маскировки</div>
                   <div class="status" id="mtpMaskStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не загружено</span>
@@ -767,6 +788,7 @@
             </div>
           </div>
           </div>
+          </div>
           <div class="iface-config-gate__overlay hidden" id="ifaceConfigGateOverlay">
             <div class="iface-config-gate__overlay-text">
               Сначала заполните и сохраните «Настройка интерфейсов». До этого туннельный интерфейс, роутинг и остальные разделы недоступны.
@@ -775,6 +797,7 @@
           </div>
         </section>
       </main>
+      </div>
 
       <footer class="footer">
         <div class="footer-inner">
@@ -861,7 +884,7 @@
             <label>Вставьте содержимое exported.conf</label>
             <textarea id="confText" rows="12" placeholder="[Interface]&#10;..."></textarea>
             <div class="help">
-              Сейчас конфиг никуда не записывается — сохраняем только в памяти страницы (для будущей интеграции).
+              Текст остаётся в форме, пока вы не нажмёте «Импорт». Импорт записывает конфиг туннеля на сервер.
             </div>
           </div>
         </div>
@@ -926,7 +949,7 @@
           <button class="icon-btn" id="geoListModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
         </div>
         <div class="modal-body">
-          <textarea id="geoListText" rows="12" placeholder="one item per line"></textarea>
+          <textarea id="geoListText" rows="12" placeholder="по одному значению в строке"></textarea>
         </div>
         <div class="modal-actions">
           <button class="btn btn--primary" id="geoListSaveBtn" type="button">Сохранить</button>
@@ -1023,7 +1046,7 @@
     </div>
 
     <script src="./config.js"></script>
-    <script src="./app.js?v=20260509-17"></script>
+    <script src="./app.js?v=20261229-23"></script>
   </body>
 </html>
 

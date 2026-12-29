@@ -432,63 +432,36 @@ def fetch_to_cache(url: str, target: Path):
     target.write_text("\n".join(cidrs) + "\n", encoding="utf-8")
 
 
+def apply_mihomo_runtime() -> None:
+    """Classification moved to mihomo; this refresh only updates the IP cache."""
+    script = Path("/usr/local/sbin/awg-uplink-mihomo-apply.py")
+    if not script.is_file():
+        script = Path(__file__).resolve().parent / "awg-uplink-mihomo-apply.py"
+    if not script.is_file():
+        raise SystemExit("awg-uplink-mihomo-apply.py is missing")
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit((proc.stderr or proc.stdout or "mihomo apply failed").strip())
+
+
 def main():
     global AWG_IFACE
     AWG_IFACE = resolve_tunnel_iface()
-    if not shutil.which("nft") or not shutil.which("ip"):
-        raise SystemExit("ip/nft is required")
     iface_cfg = load_json(CIF_JSON)
     geo = load_json(GEO_JSON)
     route_mode = str(iface_cfg.get("route_mode", "egress")).strip().lower()
     geo = geo if isinstance(geo, dict) else {}
     ip_mode = bool(geo.get("ipMode", False))
+    # Legacy nft classifier is no longer the decision path.
+    cleanup_ip_nft_only()
     if route_mode != "georouting" or not ip_mode:
-        cleanup_ip_nft_only()
-        if route_mode != "georouting":
-            _maybe_flush_geo_policy_routing_tables()
-        else:
-            resync_geo_policy_for_domain_mode()
+        apply_mihomo_runtime()
         return
-
-    target = str(geo.get("target", "tunnel")).strip().lower()
-    # target=tunnel → отдельная table (по умолчанию 207); target=egress → отдельная table (по умолчанию 208).
-    # Изолируем geo от базовых таблиц iface (202/203), чтобы порядок чужих ip rule не ломал выбор пути.
-    table_id = TABLE_GEO_TUN if target == "tunnel" else TABLE_GEO_EGRESS
-    sync_geo_policy_table(table_id, iface_cfg)
-
-    endpoint_ips = awg_endpoints_ipv4()
 
     ready = geo.get("readyLinks", {}) if isinstance(geo.get("readyLinks", {}), dict) else {}
     ready_ip = ready.get("ip", []) if isinstance(ready.get("ip", []), list) else []
-    include_text = str((geo.get("lists", {}) or {}).get("ipInclude", ""))
-    include_cidrs = normalize_cidrs(include_text)
-    exclude_text = str((geo.get("lists", {}) or {}).get("ipExclude", ""))
-    exclude_cidrs = normalize_cidrs(exclude_text)
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    all_cidrs: list[str] = []
-    seen: set[str] = set()
-
-    for entry in ready_ip:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("enabled", True) is False:
-            continue
-        url = str(entry.get("url", "")).strip()
-        if not url:
-            continue
-        cfile = CACHE_DIR / cache_name(url)
-        if cfile.exists():
-            for cidr in normalize_cidrs(cfile.read_text(encoding="utf-8")):
-                if cidr not in seen:
-                    seen.add(cidr)
-                    all_cidrs.append(cidr)
-
-    for cidr in include_cidrs:
-        if cidr not in seen:
-            seen.add(cidr)
-            all_cidrs.append(cidr)
-    apply_nft(all_cidrs, table_id, endpoint_ips, iface_cfg, exclude_cidrs)
 
     changed = False
     for entry in ready_ip:
@@ -510,34 +483,11 @@ def main():
             changed = True
             _notify_list_update_error("ip", url, str(ex), prev_status)
 
-    all_cidrs = []
-    seen = set()
-    for entry in ready_ip:
-        if not isinstance(entry, dict):
-            continue
-        if entry.get("enabled", True) is False:
-            continue
-        url = str(entry.get("url", "")).strip()
-        if not url:
-            continue
-        cfile = CACHE_DIR / cache_name(url)
-        if not cfile.exists():
-            continue
-        for cidr in normalize_cidrs(cfile.read_text(encoding="utf-8")):
-            if cidr not in seen:
-                seen.add(cidr)
-                all_cidrs.append(cidr)
-    for cidr in include_cidrs:
-        if cidr not in seen:
-            seen.add(cidr)
-            all_cidrs.append(cidr)
-    apply_nft(all_cidrs, table_id, endpoint_ips, iface_cfg, exclude_cidrs)
-    sync_geo_policy_table(table_id, iface_cfg)
-
     if changed:
         geo_ready = geo.setdefault("readyLinks", {})
         geo_ready["ip"] = ready_ip
         write_json(GEO_JSON, geo)
+    apply_mihomo_runtime()
 
 
 if __name__ == "__main__":

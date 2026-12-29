@@ -603,11 +603,21 @@ def collect_domains(ready_domain: list, include_domains: list[str], exclude_set:
     return all_domains
 
 
+def apply_mihomo_runtime() -> None:
+    """Domain names are classified by mihomo, not by dnsmasq nftset."""
+    script = Path("/usr/local/sbin/awg-uplink-mihomo-apply.py")
+    if not script.is_file():
+        script = Path(__file__).resolve().parent / "awg-uplink-mihomo-apply.py"
+    if not script.is_file():
+        raise SystemExit("awg-uplink-mihomo-apply.py is missing")
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit((proc.stderr or proc.stdout or "mihomo apply failed").strip())
+
+
 def main():
     global AWG_IFACE
     AWG_IFACE = resolve_tunnel_iface()
-    if not shutil.which("nft") or not shutil.which("ip"):
-        raise SystemExit("ip/nft is required")
     iface_cfg = load_json(CIF_JSON)
     geo = load_json(GEO_JSON)
     route_mode = str(iface_cfg.get("route_mode", "egress")).strip().lower()
@@ -615,13 +625,8 @@ def main():
     domain_mode = bool(geo.get("domainMode", False))
     if route_mode != "georouting" or not domain_mode:
         cleanup()
+        apply_mihomo_runtime()
         return
-
-    target = str(geo.get("target", "tunnel")).strip().lower()
-    table_id = TABLE_GEO_TUN if target == "tunnel" else TABLE_GEO_EGRESS
-    sync_geo_policy_table(table_id, iface_cfg)
-    endpoint_ips = awg_endpoints_ipv4()
-    apply_or_update_nft(table_id, endpoint_ips, iface_cfg)
 
     ready = geo.get("readyLinks", {}) if isinstance(geo.get("readyLinks", {}), dict) else {}
     ready_domain = ready.get("domain", []) if isinstance(ready.get("domain", []), list) else []
@@ -652,23 +657,21 @@ def main():
             changed = True
             _notify_list_update_error("domain", url, str(ex), prev_status)
 
-    all_domains = collect_domains(ready_domain, include_domains, exclude_set)
-    write_dnsmasq_geo_conf(all_domains)
-    restart_dnsmasq()
+    # Keep caches current; mihomo reads the same domain lists. Do not write dnsmasq nftset.
+    remove_dnsmasq_geo_conf()
+    _ = collect_domains(ready_domain, include_domains, exclude_set)
 
     if changed:
         geo_ready = geo.setdefault("readyLinks", {})
         geo_ready["domain"] = ready_domain
         write_json(GEO_JSON, geo)
 
-    persist_geo_domain_set_snapshots()
-    sync_geo_policy_table(table_id, iface_cfg)
+    apply_mihomo_runtime()
 
 
 if __name__ == "__main__":
     if "--rotate-nft" in sys.argv:
-        if not shutil.which("nft"):
-            raise SystemExit("nft is required")
-        rotate_nft_sets_to_backup()
+        # Weekly nft rotate belonged to the DNS-then-IP classifier. Remove leftovers only.
+        cleanup()
     else:
         main()

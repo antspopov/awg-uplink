@@ -1312,7 +1312,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if sp is None:
             return False
         if (
-            sp in ("/login.html", "/login.js", "/styles.css", "/config.js")
+            sp in ("/login.html", "/login.js", "/styles.css", "/admin-shell.css", "/config.js")
             or sp.startswith("/login")
             or sp.startswith("/api/auth/")
         ):
@@ -2690,6 +2690,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         shutil.copyfile(geo_domain_timer_src, "/etc/systemd/system/awg-uplink-geo-domain-refresh.timer")
         shutil.copyfile(geo_domain_rotate_svc, "/etc/systemd/system/awg-uplink-geo-domain-nft-rotate.service")
         shutil.copyfile(geo_domain_rotate_tmr, "/etc/systemd/system/awg-uplink-geo-domain-nft-rotate.timer")
+        mihomo_apply_src = str(root / "lib" / "awg-uplink-mihomo-apply.py")
+        mihomo_install_src = str(root / "lib" / "awg-uplink-mihomo-install.sh")
+        mihomo_unit_src = str(root / "systemd" / "awg-uplink-mihomo.service")
+        if not Path(mihomo_apply_src).exists() or not Path(mihomo_install_src).exists() or not Path(mihomo_unit_src).exists():
+            raise RuntimeError("mihomo runtime files are missing (lib/systemd)")
+        shutil.copyfile(mihomo_apply_src, "/usr/local/sbin/awg-uplink-mihomo-apply.py")
+        os.chmod("/usr/local/sbin/awg-uplink-mihomo-apply.py", 0o755)
+        shutil.copyfile(mihomo_install_src, "/usr/local/sbin/awg-uplink-mihomo-install.sh")
+        os.chmod("/usr/local/sbin/awg-uplink-mihomo-install.sh", 0o755)
+        shutil.copyfile(mihomo_unit_src, "/etc/systemd/system/awg-uplink-mihomo.service")
+        if not Path("/usr/local/bin/mihomo").is_file():
+            rc, out, err = _run(["bash", "/usr/local/sbin/awg-uplink-mihomo-install.sh"], timeout=180.0)
+            if rc != 0:
+                raise RuntimeError((err or out or "mihomo install failed").strip())
         dns_refresh_py = str(root / "lib" / "awg-uplink-dns-refresh.py")
         fw_py = str(root / "lib" / "awg-uplink-firewall-apply.py")
         dns_svc = str(root / "systemd" / "awg-uplink-dns-refresh.service")
@@ -2775,12 +2789,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if enabled:
             _run(["systemctl", "enable", "awg-uplink-geo-ip-refresh.timer"], timeout=3.0)
             if run_refresh_now:
-                _run(["systemctl", "start", "awg-uplink-geo-ip-refresh.service"], timeout=5.0)
+                _run(["systemctl", "start", "awg-uplink-geo-ip-refresh.service"], timeout=180.0)
             _run(["systemctl", "start", "awg-uplink-geo-ip-refresh.timer"], timeout=3.0)
         else:
             _run(["systemctl", "stop", "awg-uplink-geo-ip-refresh.timer"], timeout=3.0)
             _run(["systemctl", "disable", "awg-uplink-geo-ip-refresh.timer"], timeout=3.0)
-            _run(["systemctl", "start", "awg-uplink-geo-ip-refresh.service"], timeout=5.0)
+            _run(["systemctl", "start", "awg-uplink-geo-ip-refresh.service"], timeout=180.0)
 
     def _apply_geo_domain_runtime(self, cfg: dict, *, run_refresh_now: bool = True):
         enabled = self._is_geo_domain_enabled(cfg)
@@ -2790,12 +2804,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if enabled:
             _run(["systemctl", "enable", "awg-uplink-geo-domain-refresh.timer"], timeout=3.0)
             if run_refresh_now:
-                _run(["systemctl", "start", "awg-uplink-geo-domain-refresh.service"], timeout=5.0)
+                _run(["systemctl", "start", "awg-uplink-geo-domain-refresh.service"], timeout=180.0)
             _run(["systemctl", "start", "awg-uplink-geo-domain-refresh.timer"], timeout=3.0)
         else:
             _run(["systemctl", "stop", "awg-uplink-geo-domain-refresh.timer"], timeout=3.0)
             _run(["systemctl", "disable", "awg-uplink-geo-domain-refresh.timer"], timeout=3.0)
-            _run(["systemctl", "start", "awg-uplink-geo-domain-refresh.service"], timeout=5.0)
+            _run(["systemctl", "start", "awg-uplink-geo-domain-refresh.service"], timeout=180.0)
 
     def _routing_runtime_status(self, cfg: dict) -> dict:
         egress_dev = str(cfg.get("egress_dev", "")).strip()

@@ -275,27 +275,16 @@ def _geo_policy_table_id() -> str:
 
 
 def geo_policy_needs_resync(active_if: str) -> bool:
-    """table 207/208 должна вести на активный туннель (иначе georouting уходит в egress)."""
+    """mihomo TUNNEL outbound must follow the active kernel tunnel after failover."""
     if not _georouting_active() or not active_if:
         return False
-    table_id = _geo_policy_table_id()
-    proc = subprocess.run(
-        ["ip", "-4", "route", "show", "table", table_id],
-        capture_output=True,
-        text=True,
-        timeout=5,
-    )
-    out = (proc.stdout or "").strip()
-    if proc.returncode != 0 or "default" not in out:
+    cfg_path = Path("/var/lib/awg-uplink/mihomo/config.yaml")
+    try:
+        text = cfg_path.read_text(encoding="utf-8")
+    except OSError:
         return True
-    for line in out.splitlines():
-        parts = line.split()
-        if "dev" not in parts:
-            continue
-        dev = parts[parts.index("dev") + 1]
-        if dev == active_if:
-            return False
-    return True
+    needle = f"interface-name: {active_if}"
+    return needle not in text
 
 
 def restart_geo_refresh_if_needed() -> None:
@@ -308,12 +297,18 @@ def restart_geo_refresh_if_needed() -> None:
         domain_on = bool(geo.get("domainMode", False))
         ip_on = bool(geo.get("ipMode", False))
         if domain_on and not ip_on:
-            # domain-only: geo-ip refresh только восстанавливает table 207/208
             run_systemctl("start", "awg-uplink-geo-ip-refresh.service", timeout=90.0)
         elif ip_on:
             run_systemctl("start", "awg-uplink-geo-ip-refresh.service", timeout=120.0)
         if domain_on:
             run_systemctl("start", "awg-uplink-geo-domain-refresh.service", timeout=120.0)
+        # Refresh scripts rebuild mihomo; if neither ran, still point TUNNEL at the active iface.
+        if not ip_on and not domain_on:
+            subprocess.run(
+                [sys.executable, "/usr/local/sbin/awg-uplink-mihomo-apply.py"],
+                timeout=60,
+                check=False,
+            )
     except Exception as ex:
         log(f"geo refresh after tunnel change: {ex}")
 
