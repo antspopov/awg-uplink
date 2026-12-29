@@ -255,36 +255,6 @@ def _http_get_json(url: str, timeout: float = 10.0):
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def _github_branch_exists(repo: str, branch: str) -> bool:
-    """True when GitHub has this branch. Cached with the update-check TTL."""
-    repo = (repo or "").strip()
-    branch = (branch or "").strip()
-    if not repo or not branch:
-        return False
-    key = f"{repo.lower()}:{branch.lower()}"
-    now = time.monotonic()
-    with _UPDATE_CHECK_LOCK:
-        ent = _UPDATE_BRANCH_EXISTS_CACHE.get(key)
-        if isinstance(ent, tuple) and len(ent) == 2:
-            ts, exists = ent
-            if now - ts < _UPDATE_CHECK_TTL_SEC:
-                return bool(exists)
-    exists = False
-    br_q = urllib.parse.quote(branch, safe="")
-    try:
-        data = _http_get_json(f"https://api.github.com/repos/{repo}/branches/{br_q}", timeout=10.0)
-        exists = isinstance(data, dict) and bool(data.get("name") or data.get("commit"))
-    except Exception:
-        try:
-            text = _http_get_text(f"https://raw.githubusercontent.com/{repo}/{branch}/VERSION", timeout=8.0)
-            exists = bool(text.strip())
-        except Exception:
-            exists = False
-    with _UPDATE_CHECK_LOCK:
-        _UPDATE_BRANCH_EXISTS_CACHE[key] = (now, exists)
-    return exists
-
-
 def _parse_changelog_section(text: str, version: str) -> str:
     ver = str(version or "").strip()
     if not ver or not text:
@@ -455,7 +425,6 @@ _ASYNC_OPS: dict[str, dict] = {}
 _UPDATE_CHECK_LOCK = threading.Lock()
 _UPDATE_CHECK_CACHE: dict[str, tuple[float, dict]] = {}
 _UPDATE_CHECK_TTL_SEC = 120.0
-_UPDATE_BRANCH_EXISTS_CACHE: dict[str, tuple[float, bool]] = {}
 _UPDATE_SETTINGS_LOCK = threading.Lock()
 _UPDATE_CHANNEL_CHOICES = ("main", "dev")
 
@@ -3878,20 +3847,15 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             return ch
         return self._update_channel_from_env()
 
-    def _resolve_update_git_branch(self, repo: str, channel: str) -> str:
-        if channel != "dev":
-            return "main"
-        # Until a `dev` branch exists, the development line is `develop`.
-        if _github_branch_exists(repo, "dev"):
-            return "dev"
-        return "develop"
+    def _resolve_update_git_branch(self, channel: str) -> str:
+        return "dev" if channel == "dev" else "main"
 
     def _update_repo_and_branch(self) -> tuple[str, str]:
         repo = (os.environ.get("AWG_UI_UPDATE_REPO") or "antspopov/awg-uplink").strip()
         if "/" not in repo:
             repo = "antspopov/awg-uplink"
         channel = self._saved_update_channel()
-        return repo, self._resolve_update_git_branch(repo, channel)
+        return repo, self._resolve_update_git_branch(channel)
 
     def _update_last_error(self) -> str:
         data = self._load_update_settings()
