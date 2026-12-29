@@ -361,7 +361,7 @@
                     <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel1">Файл…</button>
                     <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel1">Текст…</button>
                     <button class="btn tunnel-import-btn" type="button" data-tunnel-id="tunnel1" disabled>Импорт</button>
-                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel1" disabled title="Сначала импортируйте конфиг (.conf)">Перезапуск</button>
+                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel1" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
                     <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel1" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
                   </div>
                   <div class="help tunnel-ping-line" data-tunnel-id="tunnel1"></div>
@@ -385,7 +385,7 @@
                     <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel2">Файл…</button>
                     <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel2">Текст…</button>
                     <button class="btn tunnel-import-btn" type="button" data-tunnel-id="tunnel2" disabled>Импорт</button>
-                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel2" disabled title="Сначала импортируйте конфиг (.conf)">Перезапуск</button>
+                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel2" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
                     <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel2" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
                   </div>
                   <div class="help tunnel-ping-line" data-tunnel-id="tunnel2"></div>
@@ -993,9 +993,10 @@
         </div>
         <div class="modal-body">
           <div class="field">
-            <label>Вставьте содержимое exported.conf</label>
-            <textarea id="confText" rows="12" placeholder="[Interface]&#10;..."></textarea>
+            <label>Вставьте содержимое exported.conf или строку AmneziaVPN</label>
+            <textarea id="confText" rows="12" placeholder="[Interface]&#10;...&#10;или vpn://..."></textarea>
             <div class="help">
+              Можно вставить текст .conf или строку vpn:// из приложения AmneziaVPN.
               Текст остаётся в форме, пока вы не нажмёте «Импорт». Импорт записывает конфиг туннеля на сервер.
             </div>
           </div>

@@ -18,6 +18,7 @@ import threading
 import time
 import tomllib
 import urllib.request
+import zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -655,6 +656,162 @@ def _validate_tunnel_config(cfg_text: str) -> tuple[bool, str]:
             "конфиг 3.1 нельзя урезать до 2.0.",
         )
     return True, ""
+
+
+_VPN_URI_RE = re.compile(r"^\s*vpn://", re.I)
+_VPN_PAYLOAD_MAX_BYTES = 512 * 1024
+_VPN_UNCOMPRESSED_MAX_BYTES = 1024 * 1024
+_AMNEZIA_WG_PROTO_KEYS = ("awg", "wireguard")
+
+_TUNNEL_VALIDATE_ERROR_RU = {
+    "missing [Interface] section": "нет секции [Interface]",
+    "missing Interface.PrivateKey": "нет PrivateKey в секции [Interface]",
+    "missing [Peer] section": "нет секции [Peer]",
+    "missing Peer.PublicKey": "нет PublicKey в секции [Peer]",
+    "invalid config: [Interface] section not found": "в тексте нет секции [Interface]",
+}
+
+
+def _looks_like_amnezia_vpn_uri(cfg_text: str) -> bool:
+    return bool(_VPN_URI_RE.match(cfg_text or ""))
+
+
+def _b64decode_amnezia_payload(payload: str) -> bytes:
+    compact = re.sub(r"\s+", "", payload or "")
+    if not compact:
+        raise ValueError("empty")
+    pad = "=" * ((4 - (len(compact) % 4)) % 4)
+    try:
+        return base64.urlsafe_b64decode(compact + pad)
+    except Exception:
+        return base64.b64decode(compact + pad)
+
+
+def _quncompress_amnezia(data: bytes) -> bytes | None:
+    """Qt qUncompress: 4-byte big-endian size + zlib payload."""
+    if len(data) <= 4:
+        return None
+    expected = int.from_bytes(data[:4], "big")
+    if expected <= 0 or expected > _VPN_UNCOMPRESSED_MAX_BYTES:
+        return None
+    try:
+        out = zlib.decompress(data[4:])
+    except zlib.error:
+        return None
+    if len(out) != expected:
+        return None
+    return out
+
+
+def _last_config_native_conf(last_config) -> str:
+    parsed = last_config
+    if isinstance(parsed, str):
+        raw = parsed.strip()
+        if not raw:
+            return ""
+        if raw.startswith("{"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                return ""
+        elif "[Interface]" in raw and "[Peer]" in raw:
+            return raw
+        else:
+            return ""
+    if not isinstance(parsed, dict):
+        return ""
+    conf = parsed.get("config")
+    if isinstance(conf, str) and conf.strip():
+        return conf
+    return ""
+
+
+def _container_wg_conf(container: dict) -> str:
+    if not isinstance(container, dict):
+        return ""
+    for proto in _AMNEZIA_WG_PROTO_KEYS:
+        proto_obj = container.get(proto)
+        if not isinstance(proto_obj, dict):
+            continue
+        conf = _last_config_native_conf(proto_obj.get("last_config"))
+        if conf:
+            return conf
+    return ""
+
+
+def _extract_amnezia_vpn_conf(obj: dict) -> str:
+    containers = obj.get("containers")
+    if not isinstance(containers, list) or not containers:
+        raise ValueError("В строке AmneziaVPN нет конфига туннеля AmneziaWG или WireGuard.")
+    default_name = str(obj.get("defaultContainer") or "").strip()
+    chosen = ""
+    if default_name:
+        for item in containers:
+            if isinstance(item, dict) and str(item.get("container") or "").strip() == default_name:
+                chosen = _container_wg_conf(item)
+                if chosen:
+                    break
+    if not chosen:
+        for item in containers:
+            chosen = _container_wg_conf(item)
+            if chosen:
+                break
+    if not chosen:
+        raise ValueError("В строке AmneziaVPN нет конфига туннеля AmneziaWG или WireGuard.")
+    dns1 = str(obj.get("dns1") or "").strip()
+    dns2 = str(obj.get("dns2") or "").strip()
+    if dns1:
+        chosen = chosen.replace("$PRIMARY_DNS", dns1)
+    if dns2:
+        chosen = chosen.replace("$SECONDARY_DNS", dns2)
+    return chosen
+
+
+def _decode_amnezia_vpn_uri(cfg_text: str) -> str:
+    match = _VPN_URI_RE.match(cfg_text or "")
+    if not match:
+        raise ValueError("Строка не является конфигом туннеля.")
+    payload = (cfg_text or "")[match.end() :]
+    try:
+        raw = _b64decode_amnezia_payload(payload)
+    except Exception as ex:
+        raise ValueError("Не удалось разобрать строку AmneziaVPN: некорректная кодировка.") from ex
+    if not raw:
+        raise ValueError("Не удалось разобрать строку AmneziaVPN: некорректная кодировка.")
+    if len(raw) > _VPN_PAYLOAD_MAX_BYTES:
+        raise ValueError("Не удалось разобрать строку AmneziaVPN: слишком большие данные.")
+    uncompressed = _quncompress_amnezia(raw)
+    blob = uncompressed if uncompressed is not None else raw
+    try:
+        text = blob.decode("utf-8")
+    except UnicodeDecodeError as ex:
+        raise ValueError("Не удалось разобрать строку AmneziaVPN: повреждённые данные.") from ex
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as ex:
+        raise ValueError("Не удалось разобрать строку AmneziaVPN: внутри нет конфигурации JSON.") from ex
+    if not isinstance(obj, dict):
+        raise ValueError("Строка AmneziaVPN не содержит конфиг туннеля.")
+    return _extract_amnezia_vpn_conf(obj)
+
+
+def _prepare_tunnel_config_text(cfg_text: str) -> str:
+    text = cfg_text or ""
+    if _looks_like_amnezia_vpn_uri(text):
+        return _decode_amnezia_vpn_uri(text)
+    return text
+
+
+def _tunnel_config_error_ru(verr: str) -> str:
+    msg = (verr or "").strip()
+    if not msg:
+        return "конфиг туннеля некорректен"
+    mapped = _TUNNEL_VALIDATE_ERROR_RU.get(msg)
+    if mapped:
+        return mapped
+    if msg.startswith("invalid PrivateKey:"):
+        return "некорректный PrivateKey"
+    return msg
 
 
 def _ip_in_subnet(ip: str, cidr: str) -> bool:
@@ -4455,13 +4612,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             body = self._read_json_body()
             cfg_text = str(body.get("config_text", ""))
             if not cfg_text.strip():
-                return self._send_text(400, "config_text is empty")
+                return self._send_text(400, "Конфиг не задан.")
             tunnel_id = self._tunnel_id_from_body(body)
             ifname = self._tunnel_ifname(tunnel_id)
             try:
+                try:
+                    cfg_text = _prepare_tunnel_config_text(cfg_text)
+                except ValueError as ex:
+                    return self._send_text(400, str(ex))
                 ok, verr = _validate_tunnel_config(cfg_text)
                 if not ok:
-                    return self._send_text(400, f"tunnel config validation failed: {verr}")
+                    return self._send_text(
+                        400,
+                        f"Конфиг туннеля некорректен: {_tunnel_config_error_ru(verr)}",
+                    )
                 sanitized = _sanitize_tunnel_config(cfg_text)
                 conf_path = Path(f"/etc/amnezia/amneziawg/{ifname}.conf")
                 _mkdir(str(conf_path.parent))
@@ -4497,10 +4661,17 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             body = self._read_json_body()
             cfg_text = str(body.get("config_text", ""))
             if not cfg_text.strip():
-                return self._send_text(400, "config_text is empty")
+                return self._send_text(400, "Конфиг не задан.")
+            try:
+                cfg_text = _prepare_tunnel_config_text(cfg_text)
+            except ValueError as ex:
+                return self._send_text(400, str(ex))
             ok, verr = _validate_tunnel_config(cfg_text)
             if not ok:
-                return self._send_text(400, f"tunnel config validation failed: {verr}")
+                return self._send_text(
+                    400,
+                    f"Конфиг туннеля некорректен: {_tunnel_config_error_ru(verr)}",
+                )
             return self._send_json(200, {"ok": True})
 
         if sp == "/api/tunnel/restart":
