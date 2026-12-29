@@ -105,7 +105,7 @@ sudo ./awg-webui-bootstrap.sh --uninstall
 ## После установки
 
 1. **URL входа** — в конце мастера выводится сводка: режим HTTPS, **логин/пароль**, список URL по интерфейсам (часто `https://<ip>:<mask_port>` при самоподписанном сертификате). При **Let's Encrypt** основной адрес вида `https://<ваш-домен>:<mask_port>`.
-2. Откройте ссылку в браузере → **обложка сайта** (без признаков панели) → кнопка **Войти** → страница входа с названием, favicon и заголовком обложки → дайджест-аутентификация (challenge-response), далее **cookie-сессия**. HTML обложки, название сайта, favicon и заголовок вкладки меняются на экране **Сайт**.
+2. Откройте ссылку в браузере → **обложка сайта** (без признаков панели) → кнопка **Войти** → страница входа с названием, favicon и заголовком обложки → дайджест-аутентификация (challenge-response), далее **cookie-сессия**. HTML обложки, название сайта, favicon и заголовок вкладки меняются на экране **Сайт**. Учётные записи панели — на экране **Администраторы**.
 3. Сервис веб-интерфейса: **`awg-uplink-webui.service`** (слушает `127.0.0.1` и порт из `webui.env`, наружу — **nginx**).
 4. Первый шаг в UI: заполнить и **сохранить** блок **«Настройка интерфейсов»** — до этого остальные разделы (туннель, роутинг, DNS, MTProto и т.д.) **заблокированы** подсказкой-оверлеем.
 
@@ -159,7 +159,8 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 | Путь / переменная | Назначение |
 |-------------------|------------|
 | `/opt/awg-uplink/webui/` | Статика и `server.py` |
-| `/etc/awg-uplink-webui/webui.env` | Параметры сервера UI: хост, порт, `AWG_UI_USER` / `AWG_UI_PASS`, `AWG_WEBUI_BASE_PATH`, домен и режим TLS для MTProto/Web, `AWG_UI_MASK_PORT` и др. |
+| `/etc/awg-uplink-webui/webui.env` | Параметры сервера UI: хост, порт, `AWG_WEBUI_BASE_PATH`, домен и режим TLS для MTProto/Web, `AWG_UI_MASK_PORT` и др. При первом запуске `AWG_UI_USER` / `AWG_UI_PASS` переносятся в хешированное хранилище, после чего `AWG_UI_PASS` из файла убирается. |
+| `/etc/awg-uplink-webui/admins.json` | Администраторы панели: логин, scrypt-хеш пароля и HA1 для digest-входа. Права `0600`. |
 | `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress, режим маршрутизации |
 | `/etc/awg-uplink-webui/tunnels.json` | Два туннеля (вкл/выкл), failover, список ping-целей |
 | `/etc/awg-uplink-webui/georouting.json` | Режимы georouting, списки, целевой интерфейс |
@@ -236,6 +237,14 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 - **Правка `config.toml`** в модальном окне: подсказка, какие ключи может перезаписывать синхронизация Web UI; при открытом окне **опрос не перезатирает** текст (чтобы правки не «мигали»).
 - **Masking health** — состояние nginx, таймера, endpoint маскировки и т.д. (зависит от профиля установки).
 
+### Администраторы панели
+
+- Можно завести несколько учётных записей. В списке доступны создание, переименование, смена пароля и удаление.
+- Пароль хранится как scrypt-хеш. Для входа по digest рядом хранится HA1 = SHA-256(`realm:password`): пароль на сервер не передаётся, переименование логина хеш не ломает.
+- При первом запуске после обновления существующие `AWG_UI_USER` и `AWG_UI_PASS` из окружения или `webui.env` переносятся в `admins.json`, текущий логин продолжает работать.
+- Последнего администратора удалить нельзя.
+- Если пароль потерян, на сервере: `sudo awg-uplink-webui-reset-admin`. Команда оставляет одного администратора `admin` с паролем по умолчанию `change-me`, сбрасывает сессии и перезапускает `awg-uplink-webui`. После входа смените пароль на экране администраторов.
+
 ### Прочее в шапке
 
 - **AmneziaVPN** — установщик поднимает контейнеры `amnezia-awg2` и `amnezia-dns` в раскладке приложения AmneziaVPN. Уже существующие `amnezia-awg`, `amnezia-awg2` и `amnezia-dns` не пересоздаются. Пользователи читаются из файлов контейнера и управляются на экране AmneziaVPN: список, создание, переименование, отзыв. Закрытый ключ клиента показывается один раз при создании.
@@ -246,7 +255,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 
 ## English summary
 
-**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via mihomo), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (HTTPS wizard, nginx, systemd). Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
+**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via mihomo), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Panel logins are stored as hashes; extra administrators are managed in the UI. If access is lost, run `sudo awg-uplink-webui-reset-admin` on the server. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (HTTPS wizard, nginx, systemd). Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
 
 ---
 

@@ -902,6 +902,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-install.sh" "$APP_ROOT/lib/awg-ntfy-install.sh
 install -m 755 "$LIB_SRC/awg-ntfy-notify.py" "$APP_ROOT/lib/awg-ntfy-notify.py"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" "$APP_ROOT/lib/awg-uplink-amnezia-install.sh"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" "$APP_ROOT/lib/awg-uplink-amnezia-clients.py"
+install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" "$APP_ROOT/lib/awg-uplink-webui-reset-admin.py"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" "$APP_ROOT/systemd/awg-uplink-dns-refresh.service"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" "$APP_ROOT/systemd/awg-uplink-dns-refresh.timer"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-amnezia-dns-watch.service" "$APP_ROOT/systemd/awg-uplink-amnezia-dns-watch.service"
@@ -930,6 +931,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-notify.py" /usr/local/sbin/awg-ntfy-notify.py
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" /usr/local/sbin/awg-uplink-amnezia-install.sh
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" /usr/local/sbin/awg-uplink-amnezia-clients.py
 install -m 755 "$LIB_SRC/awg-webui-self-update.sh" /usr/local/sbin/awg-webui-self-update.sh
+install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" /usr/local/sbin/awg-uplink-webui-reset-admin
 
 log "Installing systemd units..."
 install -m 644 "$SYSTEMD_SRC/$WEBUI_SERVICE" "/etc/systemd/system/$WEBUI_SERVICE"
@@ -951,6 +953,10 @@ install -m 644 "$SYSTEMD_SRC/dnscrypt-proxy.service" "/etc/systemd/system/dnscry
 if [[ $UPDATE_FILES_ONLY -eq 1 ]]; then
   log "Update-only mode: skip configuration changes and prompts."
   migrate_legacy_tunnels_json
+  if [[ -f "$APP_DIR/admins.py" ]]; then
+    log "Migrating Web UI administrators to hashed storage..."
+    AWG_WEBUI_CFG_DIR="$CFG_DIR" python3 "$APP_DIR/admins.py" migrate || log "warning: admin migrate failed"
+  fi
   if [[ -x /usr/local/sbin/awg-ntfy-install.sh && -f "$CFG_DIR/webui.env" ]]; then
     log "Ensuring ntfy (update-only)..."
     AWG_WEBUI_CFG_DIR="$CFG_DIR" AWG_NTFY_UPDATE_ONLY=1 bash /usr/local/sbin/awg-ntfy-install.sh || log "warning: awg-ntfy-install failed"
@@ -1130,6 +1136,11 @@ set_env_key "$CFG_DIR/webui.env" "AWG_UI_MASK_PORT" "$WEBUI_MASK_PORT"
 ensure_env_key "$CFG_DIR/webui.env" "AWG_UI_NTFY_PORT" "$WEBUI_NTFY_PORT"
 dedupe_env_file "$CFG_DIR/webui.env"
 chmod 600 "$CFG_DIR/webui.env"
+
+if [[ -f "$APP_DIR/admins.py" ]]; then
+  log "Migrating Web UI administrators to hashed storage..."
+  AWG_WEBUI_CFG_DIR="$CFG_DIR" python3 "$APP_DIR/admins.py" migrate || log "warning: admin migrate failed"
+fi
 
 log "Reloading systemd daemon..."
 systemctl daemon-reload

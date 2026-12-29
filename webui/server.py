@@ -24,6 +24,9 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import admins as panel_admins
+
 
 def _require_env(name: str) -> str:
     v = os.environ.get(name, "").strip()
@@ -1543,9 +1546,7 @@ def _inject_cover_html(raw: str, *, title: str, favicon_href: str, login_href: s
 class WebUIHandler(SimpleHTTPRequestHandler):
     server_version = "AWG-Split-Gate-webui/0.2"
 
-    def __init__(self, *args, directory=None, username="", password="", **kwargs):
-        self._username = username
-        self._password = password
+    def __init__(self, *args, directory=None, **kwargs):
         self._base_path = kwargs.pop("base_path")
         self._auth_enabled = kwargs.pop("auth_enabled")
         self._realm = kwargs.pop("realm")
@@ -1605,7 +1606,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 self._sessions.pop(tok, None)
                 self._persist_sessions()
                 return None
-            return s["u"]
+            username = s["u"]
+        if self._auth_enabled and not panel_admins.admin_exists(username):
+            with self._sessions_lock:
+                self._sessions.pop(tok, None)
+                self._persist_sessions()
+            return None
+        return username
 
     def _require_session(self) -> bool:
         if not self._auth_enabled:
@@ -1658,9 +1665,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             return False
         return True
 
-    def _verify_digest_login(self, body: dict) -> bool:
+    def _verify_digest_login(self, body: dict) -> str | None:
         # Minimal RFC7616-like flow for our own JSON challenge-response.
-        username = str(body.get("username", ""))
+        # HA1 is SHA-256(realm:password) and is stored hashed; the password itself is not kept.
+        username = str(body.get("username", "")).strip()
         nonce = str(body.get("nonce", ""))
         realm = str(body.get("realm", ""))
         qop = str(body.get("qop", ""))
@@ -1671,19 +1679,91 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         method = str(body.get("method", ""))
         response = str(body.get("response", ""))
 
-        if username != self._username:
-            return False
+        admin = panel_admins.find_admin(username)
+        if not admin:
+            return None
         if realm != self._realm or qop != "auth" or algorithm != "SHA-256":
-            return False
+            return None
         if not self._nonce_valid(nonce):
-            return False
+            return None
         if not (nc and cnonce and uri and method and response):
-            return False
+            return None
 
-        ha1 = _sha256_hex(f"{username}:{realm}:{self._password}")
+        ha1 = str(admin.get("ha1") or "")
         ha2 = _sha256_hex(f"{method}:{uri}")
         expected = _sha256_hex(f"{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}")
-        return hmac.compare_digest(expected, response)
+        if not ha1 or not hmac.compare_digest(expected, response):
+            return None
+        return username
+
+    def _rewrite_sessions_user(self, old: str, new: str) -> None:
+        changed = False
+        with self._sessions_lock:
+            for rec in self._sessions.values():
+                if rec.get("u") == old:
+                    rec["u"] = new
+                    changed = True
+            if changed:
+                self._persist_sessions()
+
+    def _drop_sessions_user(self, username: str) -> None:
+        changed = False
+        with self._sessions_lock:
+            drop = [tok for tok, rec in self._sessions.items() if rec.get("u") == username]
+            for tok in drop:
+                self._sessions.pop(tok, None)
+                changed = True
+            if changed:
+                self._persist_sessions()
+
+    def _api_admins_list(self):
+        current = self._session_user() or ""
+        try:
+            admins_list = panel_admins.public_admin_list()
+        except Exception:
+            return self._send_json(500, {"ok": False, "error": "Не удалось прочитать администраторов."})
+        return self._send_json(200, {"ok": True, "admins": admins_list, "current": current})
+
+    def _api_admins_mutate(self, action: str, body: dict):
+        if not isinstance(body, dict):
+            body = {}
+        current = self._session_user() or ""
+        try:
+            if action == "create":
+                panel_admins.create_admin(str(body.get("username") or ""), str(body.get("password") or ""))
+            elif action == "rename":
+                old = str(body.get("username") or "")
+                new = panel_admins.rename_admin(old, str(body.get("new_username") or ""))
+                if current == old.strip():
+                    self._rewrite_sessions_user(old.strip(), new)
+                    current = new
+            elif action == "password":
+                panel_admins.set_admin_password(str(body.get("username") or ""), str(body.get("password") or ""))
+            elif action == "delete":
+                target = str(body.get("username") or "").strip()
+                panel_admins.delete_admin(target)
+                self._drop_sessions_user(target)
+                if current == target:
+                    current = ""
+            else:
+                return self._send_json(400, {"ok": False, "error": "Неизвестное действие."})
+        except ValueError as ex:
+            return self._send_json(400, {"ok": False, "error": str(ex)})
+        except Exception:
+            return self._send_json(500, {"ok": False, "error": "Не удалось сохранить администраторов."})
+        try:
+            admins_list = panel_admins.public_admin_list()
+        except Exception:
+            admins_list = []
+        payload = {"ok": True, "admins": admins_list, "current": current}
+        if action == "delete" and not current:
+            self.send_response(200)
+            self._clear_cookie()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(_json_bytes(payload))
+            return
+        return self._send_json(200, payload)
 
     def _default_iface_firewall(self) -> dict:
         return {"enabled": True, "egress_tcp_ports": [22], "ingress_tcp_ports": [22, 80, 443, 5000, 5001]}
@@ -4772,7 +4852,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             u = self._session_user()
             if self._auth_enabled and not u:
                 return self._send_text(401, "Unauthorized")
-            return self._send_json(200, {"user": u or self._username})
+            return self._send_json(200, {"user": u or "debug"})
 
         if sp == "/api/net/ifaces":
             if self._auth_enabled and not self._session_user():
@@ -4861,6 +4941,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(401, "Unauthorized")
             return self._api_cover_get()
 
+        if sp == "/api/admins":
+            if not self._auth_enabled:
+                return self._send_json(200, {"ok": True, "admins": [], "current": "debug"})
+            if not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_admins_list()
+
         if sp == "/api/op/status":
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
@@ -4890,6 +4977,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if sp == "/" or sp == "/app" or sp == "/app/" or sp == "/admin.html":
             self.path = self._base_path + "admin.html"
             return super().do_GET()
+
+        if sp.endswith(".py") or sp.endswith(".pyc") or "/__pycache__/" in sp:
+            self.send_response(404)
+            self.end_headers()
+            return
 
         self.path = sp
         return super().do_GET()
@@ -4957,6 +5049,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 self.path = self._base_path + "admin.html"
                 return super().do_HEAD()
 
+            if sp.endswith(".py") or sp.endswith(".pyc") or "/__pycache__/" in sp:
+                self.send_response(404)
+                self.end_headers()
+                return
+
             self.path = sp
             return super().do_HEAD()
         finally:
@@ -4988,11 +5085,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             if not self._auth_enabled:
                 return self._send_json(200, {"ok": True, "disabled": True})
             body = self._read_json_body()
-            if not self._verify_digest_login(body):
+            username = self._verify_digest_login(body)
+            if not username:
                 return self._send_text(401, "Unauthorized")
             token = secrets.token_hex(24)
             with self._sessions_lock:
-                self._sessions[token] = {"u": self._username, "exp": time.time() + 12 * 3600}
+                self._sessions[token] = {"u": username, "exp": time.time() + 12 * 3600}
                 self._persist_sessions()
             self.send_response(200)
             self._set_cookie(token)
@@ -5000,6 +5098,26 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_json_bytes({"ok": True}))
             return
+
+        if sp == "/api/admins/create":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_admins_mutate("create", self._read_json_body())
+
+        if sp == "/api/admins/rename":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_admins_mutate("rename", self._read_json_body())
+
+        if sp == "/api/admins/password":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_admins_mutate("password", self._read_json_body())
+
+        if sp == "/api/admins/delete":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_admins_mutate("delete", self._read_json_body())
 
         if sp == "/api/cover/save":
             if self._auth_enabled and not self._session_user():
@@ -5453,15 +5571,12 @@ def main():
     args = parser.parse_args()
 
     auth_enabled = not args.no_auth
+    realm = panel_admins.REALM
     if auth_enabled:
-        user = _require_env("AWG_UI_USER")
-        pwd = _require_env("AWG_UI_PASS")
-    else:
-        user = os.environ.get("AWG_UI_USER", "debug")
-        pwd = os.environ.get("AWG_UI_PASS", "debug")
+        store = panel_admins.ensure_admins_migrated()
+        realm = str(store.get("realm") or panel_admins.REALM)
     base_path = _normalize_base_path(args.base_path)
-    realm = "AWG Split Gate webui"
-    secret = _sha256_hex(f"{user}:{realm}:{pwd}")
+    secret = secrets.token_hex(16)
 
     directory = str(Path(__file__).parent.resolve())
     sessions: dict[str, dict] = _load_webui_sessions_from_disk() if auth_enabled else {}
@@ -5472,8 +5587,6 @@ def main():
         return WebUIHandler(
             *h_args,
             directory=directory,
-            username=user,
-            password=pwd,
             base_path=base_path,
             auth_enabled=auth_enabled,
             realm=realm,

@@ -2324,3 +2324,20 @@ textarea {
   }
 }
 
+.panel-admin-item {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(280px, 1.4fr);
+  gap: 8px;
+  align-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  padding: 8px;
+}
+
+@media (max-width: 720px) {
+  .panel-admin-item {
+    grid-template-columns: 1fr;
+  }
+}
+

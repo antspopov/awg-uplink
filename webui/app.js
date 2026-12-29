@@ -731,6 +731,131 @@ function initAmneziaPanel() {
   });
 }
 
+let panelAdminModalMode = "create";
+let panelAdminTarget = "";
+
+function renderPanelAdmins(payload) {
+  const admins = Array.isArray(payload && payload.admins) ? payload.admins : [];
+  const current = String((payload && payload.current) || "");
+  $("panelAdminsMeta").textContent = `${admins.length} администраторов`;
+  const list = $("panelAdminsBody");
+  list.innerHTML = "";
+  for (const admin of admins) {
+    const name = String(admin.username || "");
+    const row = document.createElement("div");
+    row.className = "panel-admin-item";
+    const you = name === current ? " · текущая сессия" : "";
+    const last = admins.length <= 1;
+    row.innerHTML = `
+      <div class="mtp-user-main">
+        <div class="mtp-user-name">${escapeHtml(name)}</div>
+        <div class="mtp-user-meta">${escapeHtml(you ? you.slice(3) : "администратор")}</div>
+      </div>
+      <div class="mtp-user-actions">
+        <button class="mini-btn user-action" data-admin-rename="${escapeHtml(name)}" type="button">Переименовать</button>
+        <button class="mini-btn user-action" data-admin-password="${escapeHtml(name)}" type="button">Пароль</button>
+        <button class="mini-btn mini-btn--danger user-action" data-admin-delete="${escapeHtml(name)}" type="button" ${last ? "disabled" : ""}>Удалить</button>
+      </div>
+    `;
+    list.appendChild(row);
+  }
+  setStatusById("panelAdminsStatus", admins.length ? "dot--ok" : "dot--warn", `${admins.length} администраторов`);
+}
+
+async function refreshPanelAdmins() {
+  try {
+    const payload = await fetchJson("/api/admins");
+    if (!payload) return;
+    renderPanelAdmins(payload);
+  } catch (e) {
+    setStatusById("panelAdminsStatus", "dot--bad", "ошибка загрузки");
+  }
+}
+
+function openPanelAdminModal(mode, username = "") {
+  panelAdminModalMode = mode;
+  panelAdminTarget = username;
+  $("panelAdminUsername").value = mode === "rename" ? username : "";
+  $("panelAdminPassword").value = "";
+  const userField = $("panelAdminUserField");
+  const passField = $("panelAdminPassField");
+  if (mode === "create") {
+    $("panelAdminModalTitle").textContent = "Новый администратор";
+    $("panelAdminModalHelp").textContent = "Пароль сохраняется только в виде хеша и повторно не показывается.";
+    userField.classList.remove("hidden");
+    passField.classList.remove("hidden");
+  } else if (mode === "rename") {
+    $("panelAdminModalTitle").textContent = "Переименовать администратора";
+    $("panelAdminModalHelp").textContent = "Новый логин нужен для следующего входа.";
+    userField.classList.remove("hidden");
+    passField.classList.add("hidden");
+  } else {
+    $("panelAdminModalTitle").textContent = "Сменить пароль";
+    $("panelAdminModalHelp").textContent = "Старый пароль после сохранения больше не действует.";
+    userField.classList.add("hidden");
+    passField.classList.remove("hidden");
+  }
+  openModal("panelAdminModalOverlay");
+  if (mode === "password") $("panelAdminPassword").focus();
+  else $("panelAdminUsername").focus();
+}
+
+function initPanelAdmins() {
+  $("panelAdminAddBtn").addEventListener("click", () => openPanelAdminModal("create"));
+  $("panelAdminModalCloseBtn").addEventListener("click", () => closeModal("panelAdminModalOverlay"));
+  $("panelAdminCancelBtn").addEventListener("click", () => closeModal("panelAdminModalOverlay"));
+  $("panelAdminSaveBtn").addEventListener("click", async () => {
+    const username = $("panelAdminUsername").value.trim();
+    const password = $("panelAdminPassword").value;
+    try {
+      if (panelAdminModalMode === "create") {
+        await postJson("/api/admins/create", { username, password });
+        toast("Администратор создан", "ok", 1800);
+      } else if (panelAdminModalMode === "rename") {
+        await postJson("/api/admins/rename", { username: panelAdminTarget, new_username: username });
+        toast("Логин сохранён", "ok", 1800);
+      } else {
+        await postJson("/api/admins/password", { username: panelAdminTarget, password });
+        toast("Пароль сохранён", "ok", 1800);
+      }
+      $("panelAdminPassword").value = "";
+      closeModal("panelAdminModalOverlay");
+      await refreshPanelAdmins();
+    } catch (e) {
+      toast(String(e.message || e), "error", 3200);
+    }
+  });
+  $("panelAdminsBody").addEventListener("click", async (ev) => {
+    const renameBtn = ev.target.closest("[data-admin-rename]");
+    const passBtn = ev.target.closest("[data-admin-password]");
+    const deleteBtn = ev.target.closest("[data-admin-delete]");
+    if (renameBtn) {
+      openPanelAdminModal("rename", renameBtn.getAttribute("data-admin-rename") || "");
+      return;
+    }
+    if (passBtn) {
+      openPanelAdminModal("password", passBtn.getAttribute("data-admin-password") || "");
+      return;
+    }
+    if (deleteBtn) {
+      if (deleteBtn.disabled) return;
+      const name = deleteBtn.getAttribute("data-admin-delete") || "";
+      if (!window.confirm(`Удалить администратора ${name}?`)) return;
+      try {
+        const result = await postJson("/api/admins/delete", { username: name });
+        if (result && result.current === "") {
+          window.location.href = `${basePath()}`;
+          return;
+        }
+        await refreshPanelAdmins();
+        toast("Администратор удалён", "ok", 1800);
+      } catch (e) {
+        toast(String(e.message || e), "error", 3200);
+      }
+    }
+  });
+}
+
 function initAmneziaSetupBanner() {
   const overlay = $("amneziaSetupModalOverlay");
   function openAmneziaSetupModal() {
@@ -1547,7 +1672,7 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
-const ADMIN_SCREENS = ["overview", "interfaces", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover"];
+const ADMIN_SCREENS = ["overview", "interfaces", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover", "admins"];
 let requestedAdminScreen = "";
 
 function currentAdminScreen() {
@@ -1572,10 +1697,20 @@ function showAdminScreen(name) {
   for (const btn of document.querySelectorAll(".admin-nav__btn")) {
     btn.classList.toggle("is-active", btn.getAttribute("data-screen") === screen);
   }
+  syncIfaceConfigGateOverlay();
   // Keep the requested hash until the interface gate opens, otherwise a later restore lands on Interfaces.
   if (!gatedWhileLocked && location.hash !== `#${screen}`) {
     history.replaceState(null, "", `#${screen}`);
   }
+}
+
+function syncIfaceConfigGateOverlay() {
+  const overlay = document.getElementById("ifaceConfigGateOverlay");
+  if (!overlay) return;
+  const locked = !(window.__awgState && window.__awgState.interfaceConfigReady);
+  const active = document.querySelector(".admin-screen.is-active");
+  const gatedActive = Boolean(active && active.getAttribute("data-gated") === "1");
+  overlay.classList.toggle("hidden", !(locked && gatedActive));
 }
 
 function initAdminNav() {
@@ -1592,9 +1727,8 @@ function initAdminNav() {
 
 function setInterfaceConfigGateLocked(locked) {
   const gate = document.getElementById("ifaceConfigGate");
-  const overlay = document.getElementById("ifaceConfigGateOverlay");
   if (gate) gate.classList.toggle("is-locked", Boolean(locked));
-  if (overlay) overlay.classList.toggle("hidden", !locked);
+  syncIfaceConfigGateOverlay();
   for (const btn of document.querySelectorAll(".admin-nav__btn[data-gated='1']")) {
     btn.disabled = Boolean(locked);
     btn.title = locked ? "Сначала сохраните интерфейсы" : "";
@@ -1745,7 +1879,16 @@ async function postJson(path, body, retryCfg = null) {
     redirectToWebUiLogin();
     throw new Error("Unauthorized");
   }
-  if (!res.ok) throw new Error(await res.text().catch(() => `HTTP ${res.status}`));
+  if (!res.ok) {
+    const raw = await res.text().catch(() => `HTTP ${res.status}`);
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.error) throw new Error(String(parsed.error));
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+    }
+    throw new Error(raw || `HTTP ${res.status}`);
+  }
   return res.json().catch(() => ({}));
 }
 
@@ -3774,6 +3917,7 @@ async function main() {
   initDnsPanel();
   initNotificationsPanel();
   initCoverPanel();
+  initPanelAdmins();
   initInterfaceSave();
   initNetplanEditor();
   setInterfaceConfigGateLocked(true);
@@ -3789,6 +3933,7 @@ async function main() {
   await refreshDnsPanel();
   await refreshNotificationsPanel();
   await refreshCoverPanel();
+  await refreshPanelAdmins();
   setInterval(() => refreshTunnelsState(state), 5000);
   setInterval(() => refreshSystemMetrics(state), 2000);
   setInterval(() => refreshMtprotoState(state), 5000);

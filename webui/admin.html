@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-36" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-36" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-35" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-35" />
   </head>
   <body>
     <div class="app">
@@ -59,6 +59,7 @@
           <button type="button" class="admin-nav__btn" data-screen="notify" data-gated="1">Уведомления</button>
           <button type="button" class="admin-nav__btn" data-screen="mtproto" data-gated="1">MTProto</button>
           <button type="button" class="admin-nav__btn" data-screen="cover">Сайт</button>
+          <button type="button" class="admin-nav__btn" data-screen="admins">Администраторы</button>
         </nav>
       <main class="content">
         <section class="panel">
@@ -1036,6 +1037,35 @@
             <button class="btn btn--primary" type="button" id="coverSaveBtn">Сохранить</button>
           </div>
           </div>
+
+          <div class="admin-screen" data-screen="admins" id="screen-admins">
+          <div class="panel-head">
+            <h2>Администраторы панели</h2>
+            <div class="hint">
+              Учётные записи входа в панель. Пароли хранятся в виде хеша.
+              Последнего администратора удалить нельзя. Если вход потерян, на сервере выполните
+              <code>sudo awg-uplink-webui-reset-admin</code>.
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Учётные записи</div>
+                <div class="status" id="panelAdminsStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не загружено</span>
+                </div>
+              </div>
+              <div class="users-head-right">
+                <div class="users-meta" id="panelAdminsMeta">-- администраторов</div>
+              </div>
+            </div>
+            <div class="mtp-users-list" id="panelAdminsBody"></div>
+            <div class="panel-actions">
+              <button class="btn" id="panelAdminAddBtn" type="button">Добавить администратора</button>
+            </div>
+          </div>
+          </div>
         </section>
       </main>
       </div>
@@ -1096,7 +1126,7 @@
             С сервера будет загружен код ветки <code id="webuiUpdateBranchLabel">main</code> репозитория
             <code id="webuiUpdateRepoLabel">—</code>, будут обновлены файлы и зависимости apt, затем применены туннели,
             маршрутизация (ifaces), firewall и таймеры geo/DNS. Файл
-            <code>/etc/awg-uplink-webui/webui.env</code> (логин и пароль) и настройки nginx / сертификаты не перезаписываются.
+            <code>/etc/awg-uplink-webui/webui.env</code>, файл администраторов и настройки nginx / сертификаты не перезаписываются.
           </p>
           <p class="modal-body__label">Версии</p>
           <ul class="webui-update-version-list">
@@ -1299,6 +1329,30 @@
     </div>
 
     <script src="./config.js"></script>
+    <div class="modal-overlay hidden" id="panelAdminModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="panelAdminModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="panelAdminModalTitle">Администратор</div>
+          <button class="icon-btn" id="panelAdminModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field" id="panelAdminUserField">
+            <label for="panelAdminUsername">Логин</label>
+            <input id="panelAdminUsername" type="text" maxlength="64" autocomplete="off" />
+          </div>
+          <div class="field field--spaced" id="panelAdminPassField">
+            <label for="panelAdminPassword">Пароль</label>
+            <input id="panelAdminPassword" type="password" maxlength="256" autocomplete="new-password" />
+          </div>
+          <div class="help" id="panelAdminModalHelp">Пароль сохраняется только в виде хеша и повторно не показывается.</div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="panelAdminCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="panelAdminSaveBtn" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-overlay hidden" id="amneziaUserModalOverlay" aria-hidden="true">
       <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="amneziaUserModalTitle">
         <div class="modal-head">
@@ -1345,7 +1399,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-36"></script>
+    <script src="./app.js?v=20261229-35"></script>
   </body>
 </html>
 

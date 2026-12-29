@@ -204,7 +204,8 @@ rm -f -- \
 	/usr/local/sbin/awg-uplink-amnezia-install.sh \
 	/usr/local/sbin/awg-uplink-amnezia-clients.py \
 	/usr/local/sbin/awg-uplink-tunnel-manage.py \
-	/usr/local/sbin/awg-webui-self-update.sh
+	/usr/local/sbin/awg-webui-self-update.sh \
+	/usr/local/sbin/awg-uplink-webui-reset-admin
 
 if [[ -f /etc/ntfy/server.yml ]] && grep -q 'Managed by awg-ntfy-install.sh' /etc/ntfy/server.yml 2>/dev/null; then
 	log "удаление конфигурации ntfy (AWG Split Gate)"

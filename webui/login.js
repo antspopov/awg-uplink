@@ -116,7 +116,7 @@ async function digestLogin(username, password) {
   const nc = "00000001";
   const cnonce = randomHex(16);
 
-  const ha1 = await sha256Hex(`${username}:${realm}:${password}`);
+  const ha1 = await sha256Hex(`${realm}:${password}`);
   const ha2 = await sha256Hex(`${method}:${uri}`);
   const response = await sha256Hex(`${ha1}:${nonce}:${nc}:${cnonce}:${qop}:${ha2}`);
 
