@@ -3,54 +3,133 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AWG Split Gate — вход</title>
+    <title>__COVER_TITLE__</title>
     <base id="baseTag" href="./" />
-    <meta name="theme-color" content="#23292f" />
-    <link rel="icon" href="./admin-favicon.svg" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-32" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-32" />
+    <link rel="icon" href="./cover-favicon" />
+    <link rel="shortcut icon" href="./cover-favicon" />
+    <style>
+      :root {
+        --ink: #1c2834;
+        --muted: #5c6b78;
+        --line: #d7e0e7;
+        --paper: #f7f5f1;
+        --card: #ffffff;
+        --brand: #1e4d78;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        min-height: 100vh;
+        font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      .login-top {
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+      }
+      .login-top-inner {
+        width: min(980px, calc(100% - 40px));
+        margin: 0 auto;
+        min-height: 72px;
+        display: flex;
+        align-items: center;
+      }
+      .login-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        text-decoration: none;
+        color: inherit;
+      }
+      .login-brand img {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        object-fit: contain;
+        background: #fff;
+      }
+      .login-brand-name {
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+      .login-main {
+        width: min(420px, calc(100% - 40px));
+        margin: 56px auto;
+      }
+      .login-card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 22px 22px 20px;
+      }
+      h1 {
+        margin: 0 0 16px;
+        font-size: 22px;
+        letter-spacing: -0.02em;
+      }
+      .field { display: flex; flex-direction: column; gap: 6px; }
+      .field--spaced { margin-top: 12px; }
+      label { font-size: 13px; color: var(--muted); }
+      input {
+        height: 40px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 0 12px;
+        font: inherit;
+        color: var(--ink);
+        background: #fff;
+      }
+      .login-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 16px;
+      }
+      button {
+        height: 40px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--brand);
+        color: #fff;
+        font: 600 14px/1 "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.65; cursor: default; }
+      .help { font-size: 13px; color: var(--muted); }
+    </style>
   </head>
   <body>
-    <div class="login-page">
+    <header class="login-top">
+      <div class="login-top-inner">
+        <a class="login-brand" href="./">
+          <img src="./cover-favicon" alt="" />
+          <span class="login-brand-name" id="loginSiteName">__COVER_SITE_NAME__</span>
+        </a>
+      </div>
+    </header>
+    <main class="login-main">
       <div class="login-card">
-        <div class="login-brand">
-          <div class="logo" title="AWG Split Gate" aria-label="AWG Split Gate">
-            <span class="logo__mark">AWG</span>
-            <span class="logo__divider" aria-hidden="true"></span>
-            <span class="logo__gate">SG</span>
-          </div>
-          <div>
-            <div class="title">AWG Split Gate</div>
-            <div class="subtitle">Вход в панель управления</div>
-          </div>
-        </div>
-
+        <h1>Войти</h1>
         <div class="login-form">
           <div class="field">
-            <label>Логин</label>
-            <input id="loginUser" type="text" autocomplete="username" placeholder="например: admin" />
+            <label for="loginUser">Логин</label>
+            <input id="loginUser" type="text" autocomplete="username" />
           </div>
           <div class="field field--spaced">
-            <label>Пароль</label>
-            <input
-              id="loginPass"
-              type="password"
-              autocomplete="current-password"
-              placeholder="пароль"
-            />
+            <label for="loginPass">Пароль</label>
+            <input id="loginPass" type="password" autocomplete="current-password" />
           </div>
-
           <div class="login-actions">
-            <button class="btn btn--primary" id="loginBtn" type="button">Войти</button>
-            <div class="help" id="loginHelp">Авторизация: digest (challenge-response).</div>
+            <button id="loginBtn" type="button">Войти</button>
+            <div class="help" id="loginHelp"></div>
           </div>
         </div>
       </div>
-      <div class="login-page-version" id="loginPageVersion" aria-live="polite"></div>
-    </div>
-
+    </main>
     <script src="./config.js"></script>
     <script src="./login.js"></script>
   </body>
 </html>
-

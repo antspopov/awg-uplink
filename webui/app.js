@@ -2225,6 +2225,7 @@ async function refreshCoverPanel() {
   try {
     const res = await fetchJson("/api/cover");
     if (!res) return;
+    $("coverSiteName").value = res.site_name || "";
     $("coverTitle").value = res.title || "";
     $("coverHtml").value = res.html || "";
     const preview = $("coverFaviconPreview");
@@ -2284,6 +2285,7 @@ function initCoverPanel() {
     try {
       btn.disabled = true;
       const payload = {
+        site_name: $("coverSiteName").value.trim(),
         title: $("coverTitle").value.trim(),
         html: $("coverHtml").value,
       };

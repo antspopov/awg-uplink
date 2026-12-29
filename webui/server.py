@@ -1398,6 +1398,8 @@ _COVER_HTML_MAX = 2 * 1024 * 1024
 _COVER_FAVICON_MAX = 256 * 1024
 _COVER_TITLE_MAX = 120
 _COVER_DEFAULT_TITLE = "Документы — BFS Lab"
+_COVER_DEFAULT_SITE_NAME = "BFS Lab Docs"
+_COVER_SITE_NAME_MAX = 80
 _COVER_DEFAULT_FAVICON_TYPE = "image/svg+xml"
 _COVER_TITLE_RE = re.compile(r"<title\b[^>]*>.*?</title>", re.I | re.S)
 _COVER_ICON_RE = re.compile(
@@ -1439,7 +1441,7 @@ def _admin_favicon_path() -> Path:
 
 
 def _inject_cover_html(raw: str, *, title: str, favicon_href: str, login_href: str) -> str:
-    """Serve cover HTML with tab title, favicon, and a Login button that does not depend on the pasted page."""
+    """Serve cover HTML with tab title, favicon, and a Войти button that does not depend on the pasted page."""
     doc = raw if isinstance(raw, str) else ""
     if not _COVER_HTML_TAG_RE.search(doc):
         doc = (
@@ -1478,7 +1480,7 @@ def _inject_cover_html(raw: str, *, title: str, favicon_href: str, login_href: s
         "min-width:88px;height:36px;padding:0 16px;border-radius:8px;"
         "background:#1e4d78;color:#fff;font:600 14px/1 Arial,Helvetica,sans-serif;"
         'text-decoration:none;box-shadow:0 8px 18px rgba(16,32,51,.24);">'
-        "Login</a>"
+        "Войти</a>"
     )
     if _COVER_BODY_CLOSE_RE.search(doc):
         doc = _COVER_BODY_CLOSE_RE.sub(login_btn + "</body>", doc, count=1)
@@ -1768,7 +1770,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return self._cover_store_dir() / "index.html"
 
     def _load_cover_meta(self) -> dict:
-        meta = {"title": _COVER_DEFAULT_TITLE, "favicon_name": "", "favicon_type": ""}
+        meta = {
+            "title": _COVER_DEFAULT_TITLE,
+            "site_name": _COVER_DEFAULT_SITE_NAME,
+            "favicon_name": "",
+            "favicon_type": "",
+        }
         p = self._cover_meta_path()
         if not p.is_file():
             return meta
@@ -1781,6 +1788,9 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         title = str(raw.get("title") or "").strip()
         if title:
             meta["title"] = title[:_COVER_TITLE_MAX]
+        site_name = str(raw.get("site_name") or "").strip()
+        if site_name:
+            meta["site_name"] = site_name[:_COVER_SITE_NAME_MAX]
         name = str(raw.get("favicon_name") or "").strip()
         ftype = str(raw.get("favicon_type") or "").strip()
         if name and "/" not in name and "\\" not in name and name not in (".", ".."):
@@ -1794,6 +1804,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         payload = {
             "title": str(meta.get("title") or _COVER_DEFAULT_TITLE).strip()[:_COVER_TITLE_MAX]
             or _COVER_DEFAULT_TITLE,
+            "site_name": str(meta.get("site_name") or _COVER_DEFAULT_SITE_NAME).strip()[:_COVER_SITE_NAME_MAX]
+            or _COVER_DEFAULT_SITE_NAME,
             "favicon_name": str(meta.get("favicon_name") or ""),
             "favicon_type": str(meta.get("favicon_type") or ""),
         }
@@ -1837,6 +1849,17 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         )
         self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
 
+    def _serve_login_page(self):
+        raw = (_webui_dir() / "login.html").read_text(encoding="utf-8")
+        meta = self._load_cover_meta()
+        title = html_lib.escape((meta.get("title") or _COVER_DEFAULT_TITLE).strip() or _COVER_DEFAULT_TITLE, quote=False)
+        site_name = html_lib.escape(
+            (meta.get("site_name") or _COVER_DEFAULT_SITE_NAME).strip() or _COVER_DEFAULT_SITE_NAME,
+            quote=False,
+        )
+        html = raw.replace("__COVER_TITLE__", title).replace("__COVER_SITE_NAME__", site_name)
+        self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
+
     def _serve_cover_favicon(self):
         data, ctype = self._cover_favicon_bytes()
         self._send_bytes(200, data, ctype, cache="no-cache")
@@ -1857,11 +1880,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             200,
             {
                 "title": meta.get("title") or _COVER_DEFAULT_TITLE,
+                "site_name": meta.get("site_name") or _COVER_DEFAULT_SITE_NAME,
                 "html": self._load_cover_html(),
                 "custom_html": custom,
                 "custom_favicon": bool(meta.get("favicon_name")),
                 "favicon_url": "cover-favicon",
                 "default_title": _COVER_DEFAULT_TITLE,
+                "default_site_name": _COVER_DEFAULT_SITE_NAME,
             },
         )
 
@@ -1911,6 +1936,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             return self._send_text(400, "Укажите заголовок вкладки")
         if len(title) > _COVER_TITLE_MAX:
             return self._send_text(400, "Заголовок слишком длинный")
+        site_name = str(body.get("site_name") or "").strip()
+        if not site_name:
+            return self._send_text(400, "Укажите название сайта")
+        if len(site_name) > _COVER_SITE_NAME_MAX:
+            return self._send_text(400, "Название сайта слишком длинное")
         html = body.get("html")
         if not isinstance(html, str) or not html.strip():
             return self._send_text(400, "Вставьте HTML обложки")
@@ -1927,6 +1957,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
         meta = self._load_cover_meta()
         meta["title"] = title
+        meta["site_name"] = site_name
         if body.get("clear_favicon"):
             old = meta.get("favicon_name") or ""
             if old:
@@ -4747,6 +4778,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             return self._serve_cover_favicon()
         if sp in ("/admin-favicon.svg",):
             return self._serve_admin_favicon()
+        if sp == "/login.html":
+            return self._serve_login_page()
 
         # Public cover: always at /index.html so the admin can preview it.
         # Site root is the cover until login; after login it is the admin.
@@ -4813,6 +4846,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._serve_cover_favicon()
             if sp in ("/admin-favicon.svg",):
                 return self._serve_admin_favicon()
+            if sp == "/login.html":
+                return self._serve_login_page()
 
             logged_in = (not self._auth_enabled) or bool(self._session_user())
             if sp == "/index.html" or (sp == "/" and not logged_in):

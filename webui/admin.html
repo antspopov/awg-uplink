@@ -926,8 +926,8 @@
           <div class="panel-head">
             <h2>Публичный сайт</h2>
             <div class="hint">
-              До входа посетитель видит обложку. Кнопка Login вставляется сервером справа сверху, даже если в HTML её нет.
-              Заголовок вкладки и favicon задаются здесь и подставляются при отдаче страницы.
+              До входа посетитель видит обложку. Кнопка «Войти» вставляется сервером справа сверху, даже если в HTML её нет.
+              Название сайта, заголовок вкладки и favicon задаются здесь и используются на обложке и на странице входа.
             </div>
           </div>
 
@@ -937,6 +937,12 @@
               <div class="status" id="coverStatus">
                 <span class="dot dot--unknown"></span>
                 <span class="status-text">не загружено</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field field--full-width">
+                <label for="coverSiteName">Название сайта</label>
+                <input id="coverSiteName" type="text" maxlength="80" placeholder="BFS Lab Docs" />
               </div>
             </div>
             <div class="row">
@@ -959,8 +965,8 @@
               <label for="coverHtml">HTML обложки (один файл index)</label>
               <textarea id="coverHtml" class="dns-textarea cover-html-textarea" rows="18" spellcheck="false" placeholder="<!doctype html>..."></textarea>
               <div class="help">
-                Вставьте целую HTML-страницу. Логотип и название сайта задаются в этом HTML.
-                Кнопку Login в разметку добавлять не нужно: она появится при показе страницы.
+                Вставьте целую HTML-страницу. Логотип на обложке задаётся в этом HTML.
+                Кнопку «Войти» в разметку добавлять не нужно: она появится при показе страницы.
               </div>
             </div>
           </div>
