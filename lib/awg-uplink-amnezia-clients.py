@@ -124,6 +124,39 @@ class DockerBackend:
         p = run(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=8.0)
         return p.returncode == 0 and (p.stdout or "").strip().lower() == "true"
 
+    def container_image(self, name: str) -> str:
+        p = run(["docker", "inspect", "-f", "{{.Config.Image}}", name], timeout=8.0)
+        if p.returncode != 0:
+            return ""
+        return (p.stdout or "").strip()
+
+    def container_on_network(self, name: str, network: str) -> bool:
+        p = run(["docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", name], timeout=8.0)
+        if p.returncode != 0:
+            return False
+        try:
+            networks = json.loads(p.stdout or "{}")
+        except json.JSONDecodeError:
+            return False
+        return isinstance(networks, dict) and network in networks
+
+    def container_version(self, name: str, dialect: str) -> str:
+        if not self.container_running(name):
+            return ""
+        if dialect == "awg2":
+            argv = ["awg", "--version"]
+        elif dialect == "awg":
+            argv = ["wg", "--version"]
+        elif dialect == "dns":
+            argv = ["unbound", "-V"]
+        else:
+            return ""
+        p = self.exec(name, argv, timeout=8.0)
+        text = ((p.stdout or "") + "\n" + (p.stderr or "")).strip()
+        if p.returncode != 0 or not text:
+            return ""
+        return text.splitlines()[0].strip()[:120]
+
     def start(self, name: str) -> None:
         p = run(["docker", "start", name], timeout=30.0)
         if p.returncode != 0:
@@ -533,6 +566,9 @@ def list_container_users(backend: DockerBackend, spec: dict, *, persist_discover
     conf = backend.read_file(name, spec["config"])
     if conf is None:
         info["error"] = "В контейнере нет конфигурации сервера."
+        info["image"] = backend.container_image(name)
+        info["version"] = backend.container_version(name, spec["dialect"])
+        info["dns_attached"] = backend.container_on_network(name, "amnezia-dns-net")
         return info
     parsed = parse_server_config(conf)
     table_raw = backend.read_file(name, CLIENTS_TABLE)
@@ -566,6 +602,9 @@ def list_container_users(backend: DockerBackend, spec: dict, *, persist_discover
     info["users"] = users
     info["listen_port"] = parsed["interface"].get("ListenPort") or ""
     info["address"] = parsed["interface"].get("Address") or ""
+    info["image"] = backend.container_image(name)
+    info["version"] = backend.container_version(name, spec["dialect"])
+    info["dns_attached"] = backend.container_on_network(name, "amnezia-dns-net")
     return info
 
 
@@ -581,14 +620,27 @@ def status_payload(backend: DockerBackend | None = None) -> dict:
             containers.append(list_container_users(backend, spec, persist_discovery=True))
         dns_present = backend.container_exists("amnezia-dns")
         dns_running = backend.container_running("amnezia-dns") if dns_present else False
+        dns_image = backend.container_image("amnezia-dns") if dns_present else ""
+        dns_version = backend.container_version("amnezia-dns", "dns") if dns_present else ""
+        dns_attached = backend.container_on_network("amnezia-dns", "amnezia-dns-net") if dns_present else False
     else:
         dns_present = False
         dns_running = False
+        dns_image = ""
+        dns_version = ""
+        dns_attached = False
     vpn_present = any(item.get("present") for item in containers)
     return {
         "ok": True,
         "docker": daemon,
-        "dns": {"present": dns_present, "running": dns_running, "name": "amnezia-dns"},
+        "dns": {
+            "present": dns_present,
+            "running": dns_running,
+            "name": "amnezia-dns",
+            "image": dns_image,
+            "version": dns_version,
+            "dns_attached": dns_attached,
+        },
         "containers": containers,
         "vpn_present": vpn_present,
         "endpoint": load_iface_endpoint(),

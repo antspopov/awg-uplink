@@ -359,6 +359,106 @@ keep_legacy_awg() {
   fi
 }
 
+# After AmneziaDNS is present, turn the DoT/DoH lock on once.
+# If the operator already switched it off in the panel, leave it off.
+enable_dns_transport_lock_default() {
+  if [[ $PLAN_ONLY -eq 1 ]]; then
+    return 0
+  fi
+  container_exists amnezia-dns || return 0
+  local cfg_dir="${AWG_WEBUI_CFG_DIR:-/etc/awg-uplink-webui}"
+  local decision
+  decision=$(
+    AWG_WEBUI_CFG_DIR="$cfg_dir" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+cfg_dir = Path(os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui"))
+path = cfg_dir / "dns.json"
+
+def coerce(val, default=False):
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return bool(int(val))
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("true", "1", "yes", "on"):
+            return True
+        if s in ("false", "0", "no", "off", ""):
+            return False
+    return default
+
+raw = {}
+if path.exists():
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        print("skip")
+        raise SystemExit(0)
+    if not isinstance(loaded, dict):
+        print("skip")
+        raise SystemExit(0)
+    raw = loaded
+
+manual = coerce(raw.get("dns_transport_lock_manual"), False)
+enabled = coerce(raw.get("dns_transport_lock_enabled"), False)
+defaulted = coerce(raw.get("dns_transport_lock_defaulted"), False)
+
+if manual and not enabled:
+    raw["dns_transport_lock_enabled"] = False
+    raw["dns_transport_lock_defaulted"] = True
+    action = "keep-off"
+elif enabled:
+    raw["dns_transport_lock_enabled"] = True
+    raw["dns_transport_lock_defaulted"] = True
+    action = "keep-on"
+elif defaulted:
+    # Default was already applied. A later off switch stays off even if the
+    # manual flag was lost by an older writer.
+    raw["dns_transport_lock_enabled"] = False
+    action = "keep-off"
+else:
+    raw["dns_transport_lock_enabled"] = True
+    raw["dns_transport_lock_defaulted"] = True
+    action = "enable"
+
+cfg_dir.mkdir(parents=True, exist_ok=True)
+tmp = path.with_suffix(".json.tmp")
+tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+tmp.chmod(0o600)
+tmp.replace(path)
+print(action)
+PY
+  ) || {
+    log "warning: не удалось записать настройку блокировки DNS-транспорта"
+    return 0
+  }
+  case "$decision" in
+    keep-off)
+      log "DNS transport lock stays off (operator choice)"
+      ;;
+    keep-on)
+      log "DNS transport lock already enabled"
+      ;;
+    enable)
+      log "Enabling DNS transport lock after AmneziaDNS"
+      ;;
+    *)
+      log "warning: DNS transport lock default skipped"
+      return 0
+      ;;
+  esac
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable awg-uplink-dns-transport-lock.service >/dev/null 2>&1 || true
+    systemctl restart awg-uplink-dns-transport-lock.service >/dev/null 2>&1 \
+      || log "warning: не удалось применить блокировку DNS-транспорта"
+  fi
+}
+
 need_root
 ensure_docker
 if [[ $PLAN_ONLY -eq 1 ]] && ! command -v docker >/dev/null 2>&1; then
@@ -369,6 +469,7 @@ if docker info >/dev/null 2>&1; then
   sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
   ensure_network
   install_dns
+  enable_dns_transport_lock_default
   keep_legacy_awg
   install_awg2
   log "Amnezia install/reuse finished"

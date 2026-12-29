@@ -574,6 +574,44 @@ function initDeleteConfirm() {
   });
 }
 
+function amneziaDnsStateText(dns, attached) {
+  if (!dns || !dns.present) return "не установлен";
+  if (!dns.running) return "контейнер есть, не запущен";
+  if (attached === false) return "запущен, контейнер не в сети DNS";
+  return "запущен";
+}
+
+function amneziaImageOrVersion(item) {
+  const image = String((item && item.image) || "").trim();
+  const version = String((item && item.version) || "").trim();
+  if (image && version && version !== image) return `${image} · ${version}`;
+  return image || version;
+}
+
+function appendAmneziaContainerCard(body, item, dns, { userCount = null, dnsAttached = null } = {}) {
+  const row = document.createElement("div");
+  row.className = "amnezia-container-row";
+  const meta = document.createElement("div");
+  meta.className = "amnezia-container-meta";
+  const addMeta = (label, value) => {
+    const cell = document.createElement("div");
+    cell.innerHTML = `<span>${escapeHtml(label)}</span> ${escapeHtml(value)}`;
+    meta.appendChild(cell);
+  };
+  addMeta("Состояние", item.running ? "запущен" : "остановлен");
+  if (userCount !== null) addMeta("Пользователи", String(userCount));
+  const image = amneziaImageOrVersion(item);
+  if (image) addMeta(item.version && !item.image ? "Версия" : "Образ", image);
+  addMeta("DNS", amneziaDnsStateText(dns, dnsAttached));
+  const title = document.createElement("div");
+  title.className = "amnezia-container-title";
+  const dialect = item.dialect ? ` · ${escapeHtml(item.dialect)}` : "";
+  title.innerHTML = `<strong>${escapeHtml(item.name || "—")}</strong>${dialect}`;
+  row.appendChild(title);
+  row.appendChild(meta);
+  body.appendChild(row);
+}
+
 function renderAmneziaState(state) {
   amneziaStateCache = state || {};
   const containers = Array.isArray(state.containers) ? state.containers : [];
@@ -581,15 +619,25 @@ function renderAmneziaState(state) {
   const install = state.install || {};
   const body = $("amneziaContainersBody");
   body.innerHTML = "";
-  if (!containers.length) {
+  if (!containers.length && !dns.present) {
     body.innerHTML = `<div class="help">Контейнеры AmneziaVPN пока не найдены.</div>`;
   }
   for (const c of containers) {
-    const row = document.createElement("div");
-    row.className = "amnezia-container-row";
-    const run = c.running ? "запущен" : "остановлен";
-    row.innerHTML = `<div><strong>${escapeHtml(c.name)}</strong> · ${escapeHtml(c.dialect || "")}</div><div>${run} · ${(c.users || []).length} польз.</div>`;
-    body.appendChild(row);
+    appendAmneziaContainerCard(body, c, dns, {
+      userCount: (c.users || []).length,
+      dnsAttached: Object.prototype.hasOwnProperty.call(c, "dns_attached") ? Boolean(c.dns_attached) : null,
+    });
+  }
+  if (dns.present) {
+    appendAmneziaContainerCard(body, {
+      name: dns.name || "amnezia-dns",
+      dialect: "dns",
+      running: Boolean(dns.running),
+      image: dns.image || "",
+      version: dns.version || "",
+    }, dns, {
+      dnsAttached: Object.prototype.hasOwnProperty.call(dns, "dns_attached") ? Boolean(dns.dns_attached) : null,
+    });
   }
   if (dns.present && dns.running) {
     setStatusById("amneziaDnsStatus", "dot--ok", "AmneziaDNS: запущен");

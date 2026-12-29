@@ -217,6 +217,12 @@ def normalize_dns_cfg(raw: dict) -> dict:
     if isinstance(fwd, str):
         d["amnezia_dns_forward_ip"] = fwd.strip()
     d["dns_transport_lock_enabled"] = _coerce_dns_bool(raw.get("dns_transport_lock_enabled"), False)
+    # Keep the operator choice and the one-time default so a later refresh does not
+    # let AmneziaDNS install turn the lock back on after it was switched off.
+    if "dns_transport_lock_manual" in raw:
+        d["dns_transport_lock_manual"] = _coerce_dns_bool(raw.get("dns_transport_lock_manual"), False)
+    if "dns_transport_lock_defaulted" in raw:
+        d["dns_transport_lock_defaulted"] = _coerce_dns_bool(raw.get("dns_transport_lock_defaulted"), False)
     return d
 
 
