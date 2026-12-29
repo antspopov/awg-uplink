@@ -1397,8 +1397,8 @@ def _amnezia_stack_probe_cached(probe_fn) -> bool:
 _COVER_HTML_MAX = 2 * 1024 * 1024
 _COVER_FAVICON_MAX = 256 * 1024
 _COVER_TITLE_MAX = 120
-_COVER_DEFAULT_TITLE = "Документы — BFS Lab"
-_COVER_DEFAULT_SITE_NAME = "BFS Lab Docs"
+_COVER_DEFAULT_TITLE = "Офисные документы"
+_COVER_DEFAULT_SITE_NAME = "Офисные документы"
 _COVER_SITE_NAME_MAX = 80
 _COVER_DEFAULT_FAVICON_TYPE = "image/svg+xml"
 _COVER_TITLE_RE = re.compile(r"<title\b[^>]*>.*?</title>", re.I | re.S)
