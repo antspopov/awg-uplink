@@ -143,6 +143,7 @@ const OVERVIEW_STATUS_MAP = {
   dnsHealthOverallStatus: "ovDnsStatus",
   notifyServiceStatus: "ovNotifyStatus",
   mtprotoServiceStatus: "ovMtprotoStatus",
+  amneziaServiceStatus: "ovAmneziaStatus",
 };
 
 function applyStatusToRoot(rootId, kind, text) {
@@ -252,7 +253,7 @@ function maskingIssueSummaryText(mh) {
 }
 
 const AMNEZIA_DNS_MISSING_MSG =
-  "Отсутствует сервис AmneziaDNS — установите его на сервер из приложения AmneziaVPN.";
+  "Отсутствует сервис AmneziaDNS — установите его на экране AmneziaVPN.";
 const AMNEZIA_DNS_GEO_HINT = "Отсутствует сервис AmneziaDNS смотри настройку DNS";
 
 function isValidIpv4(ip) {
@@ -495,6 +496,238 @@ function initWebUiUpdateBanner() {
         toast(msg, "err", 9000);
       }
     }
+  });
+}
+
+function escapeHtml(text) {
+  return String(text || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function shortClientId(id) {
+  const s = String(id || "");
+  if (s.length <= 12) return s;
+  return `${s.slice(0, 6)}…${s.slice(-4)}`;
+}
+
+let amneziaUserModalMode = "create";
+let amneziaRenameTarget = null;
+let amneziaStateCache = null;
+
+function closeModal(overlayId) {
+  const overlay = document.getElementById(overlayId);
+  if (!overlay) return;
+  overlay.classList.add("hidden");
+  overlay.setAttribute("aria-hidden", "true");
+}
+
+function openModal(overlayId) {
+  const overlay = document.getElementById(overlayId);
+  if (!overlay) return;
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+}
+
+function renderAmneziaState(state) {
+  amneziaStateCache = state || {};
+  const containers = Array.isArray(state.containers) ? state.containers : [];
+  const dns = state.dns || {};
+  const install = state.install || {};
+  const body = $("amneziaContainersBody");
+  body.innerHTML = "";
+  if (!containers.length) {
+    body.innerHTML = `<div class="help">Контейнеры AmneziaVPN пока не найдены.</div>`;
+  }
+  for (const c of containers) {
+    const row = document.createElement("div");
+    row.className = "amnezia-container-row";
+    const run = c.running ? "запущен" : "остановлен";
+    row.innerHTML = `<div><strong>${escapeHtml(c.name)}</strong> · ${escapeHtml(c.dialect || "")}</div><div>${run} · ${(c.users || []).length} польз.</div>`;
+    body.appendChild(row);
+  }
+  if (dns.present && dns.running) {
+    setStatusById("amneziaDnsStatus", "dot--ok", "AmneziaDNS: запущен");
+  } else if (dns.present) {
+    setStatusById("amneziaDnsStatus", "dot--warn", "AmneziaDNS: контейнер есть, не запущен");
+  } else {
+    setStatusById("amneziaDnsStatus", "dot--warn", "AmneziaDNS: не установлен");
+  }
+  const users = [];
+  for (const c of containers) {
+    for (const u of c.users || []) {
+      users.push({ ...u, container: c.name });
+    }
+  }
+  $("amneziaUsersMeta").textContent = `${users.length} пользователей`;
+  const list = $("amneziaUsersBody");
+  list.innerHTML = "";
+  for (const u of users) {
+    const row = document.createElement("div");
+    row.className = "amnezia-user-item";
+    const hs = u.latest_handshake ? `handshake: ${u.latest_handshake}` : "нет handshake";
+    row.innerHTML = `
+      <div class="mtp-user-main">
+        <div class="mtp-user-name">${escapeHtml(u.name || "Без имени")}</div>
+        <div class="mtp-user-meta">${escapeHtml(u.container)} · ${escapeHtml(shortClientId(u.id))}</div>
+      </div>
+      <div>${escapeHtml(u.address || "—")}</div>
+      <div class="mtp-user-meta">${escapeHtml(hs)}</div>
+      <div class="mtp-user-actions">
+        <button class="mini-btn user-action" data-amn-rename="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" data-amn-name="${escapeHtml(u.name || "")}" type="button">Переименовать</button>
+        <button class="mini-btn mini-btn--danger user-action" data-amn-revoke="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" type="button">Отозвать</button>
+      </div>
+    `;
+    list.appendChild(row);
+  }
+  const vpnOk = Boolean(state.vpn_present) && containers.some((c) => c.running);
+  if (install.running) {
+    setStatusById("amneziaServiceStatus", "dot--warn", "идёт установка");
+    setStatusById("amneziaUsersStatus", "dot--warn", "идёт установка");
+  } else if (vpnOk && dns.running) {
+    setStatusById("amneziaServiceStatus", "dot--ok", "контейнеры на месте");
+    setStatusById("amneziaUsersStatus", "dot--ok", `${users.length} пользователей`);
+  } else if (vpnOk) {
+    setStatusById("amneziaServiceStatus", "dot--warn", "VPN есть, DNS нет");
+    setStatusById("amneziaUsersStatus", "dot--ok", `${users.length} пользователей`);
+  } else {
+    setStatusById("amneziaServiceStatus", "dot--warn", "стек не установлен");
+    setStatusById("amneziaUsersStatus", "dot--muted", "нет контейнеров");
+  }
+  const installBtn = $("amneziaInstallBtn");
+  installBtn.disabled = Boolean(install.running);
+  installBtn.textContent = vpnOk && dns.present ? "Проверить и дополнить установку" : "Установить AmneziaVPN и DNS";
+  const select = $("amneziaUserContainer");
+  const prev = select.value;
+  select.innerHTML = "";
+  for (const c of containers) {
+    const opt = document.createElement("option");
+    opt.value = c.name;
+    opt.textContent = c.name;
+    select.appendChild(opt);
+  }
+  if ([...select.options].some((o) => o.value === prev)) select.value = prev;
+  $("amneziaOpenAddUserBtn").disabled = !containers.length;
+}
+
+async function refreshAmneziaState() {
+  try {
+    const s = await fetchJson("/api/amnezia/state");
+    if (!s) return;
+    renderAmneziaState(s);
+  } catch (e) {
+    setStatusById("amneziaServiceStatus", "dot--bad", "ошибка загрузки");
+    setStatusById("amneziaUsersStatus", "dot--bad", "ошибка загрузки");
+  }
+}
+
+async function renderAmneziaQr(text) {
+  const canvas = $("amneziaConfigQrCanvas");
+  try {
+    const QR = await loadNotifyQrLib();
+    await QR.toCanvas(canvas, text, { width: 220, margin: 1 });
+  } catch {
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
+
+function initAmneziaPanel() {
+  $("amneziaInstallBtn").addEventListener("click", async () => {
+    await withBusyOverlay("Установка AmneziaVPN…", async () => {
+      await postJson("/api/amnezia/install", {});
+      for (let i = 0; i < 180; i += 1) {
+        await sleepMs(2000);
+        const st = await fetchJson("/api/amnezia/install/status");
+        if (!st || !st.running) {
+          if (st && st.ok === false) throw new Error(st.error || "установка не удалась");
+          break;
+        }
+      }
+      await refreshAmneziaState();
+    }).catch((e) => toast(String(e.message || e), "error", 3200));
+  });
+  $("amneziaOpenAddUserBtn").addEventListener("click", () => {
+    amneziaUserModalMode = "create";
+    amneziaRenameTarget = null;
+    $("amneziaUserModalTitle").textContent = "Новый пользователь AmneziaVPN";
+    $("amneziaUserName").value = "";
+    $("amneziaUserContainer").disabled = false;
+    openModal("amneziaUserModalOverlay");
+    $("amneziaUserName").focus();
+  });
+  $("amneziaUserModalCloseBtn").addEventListener("click", () => closeModal("amneziaUserModalOverlay"));
+  $("amneziaUserCancelBtn").addEventListener("click", () => closeModal("amneziaUserModalOverlay"));
+  $("amneziaUserSaveBtn").addEventListener("click", async () => {
+    const name = $("amneziaUserName").value;
+    const container = $("amneziaUserContainer").value;
+    try {
+      if (amneziaUserModalMode === "rename" && amneziaRenameTarget) {
+        await postJson("/api/amnezia/users/rename", {
+          container: amneziaRenameTarget.container,
+          id: amneziaRenameTarget.id,
+          name,
+        });
+        closeModal("amneziaUserModalOverlay");
+        await refreshAmneziaState();
+        toast("Имя сохранено", "ok", 1800);
+        return;
+      }
+      const created = await postJson("/api/amnezia/users/create", { container, name });
+      closeModal("amneziaUserModalOverlay");
+      $("amneziaConfigText").value = created.config_text || "";
+      $("amneziaVpnUri").value = created.vpn_uri || "";
+      openModal("amneziaConfigModalOverlay");
+      await renderAmneziaQr(created.vpn_uri || created.config_text || "");
+      await refreshAmneziaState();
+    } catch (e) {
+      toast(String(e.message || e), "error", 3200);
+    }
+  });
+  $("amneziaUsersBody").addEventListener("click", async (ev) => {
+    const renameBtn = ev.target.closest("[data-amn-rename]");
+    const revokeBtn = ev.target.closest("[data-amn-revoke]");
+    if (renameBtn) {
+      amneziaUserModalMode = "rename";
+      amneziaRenameTarget = {
+        id: renameBtn.getAttribute("data-amn-rename") || "",
+        container: renameBtn.getAttribute("data-amn-container") || "",
+      };
+      $("amneziaUserModalTitle").textContent = "Переименовать пользователя";
+      $("amneziaUserName").value = renameBtn.getAttribute("data-amn-name") || "";
+      $("amneziaUserContainer").value = amneziaRenameTarget.container;
+      $("amneziaUserContainer").disabled = true;
+      openModal("amneziaUserModalOverlay");
+      return;
+    }
+    if (revokeBtn) {
+      const id = revokeBtn.getAttribute("data-amn-revoke") || "";
+      const container = revokeBtn.getAttribute("data-amn-container") || "";
+      if (!window.confirm("Отозвать этого пользователя? Подключение перестанет работать.")) return;
+      try {
+        await postJson("/api/amnezia/users/revoke", { container, id });
+        await refreshAmneziaState();
+        toast("Пользователь отозван", "ok", 1800);
+      } catch (e) {
+        toast(String(e.message || e), "error", 3200);
+      }
+    }
+  });
+  $("amneziaConfigModalCloseBtn").addEventListener("click", () => {
+    $("amneziaConfigText").value = "";
+    $("amneziaVpnUri").value = "";
+    closeModal("amneziaConfigModalOverlay");
+  });
+  $("amneziaConfigOkBtn").addEventListener("click", () => {
+    $("amneziaConfigText").value = "";
+    $("amneziaVpnUri").value = "";
+    closeModal("amneziaConfigModalOverlay");
+  });
+  $("amneziaConfigCopyBtn").addEventListener("click", () => {
+    const text = $("amneziaConfigText").value || "";
+    navigator.clipboard.writeText(text).then(() => toast("Конфиг скопирован", "ok", 1600)).catch(() => toast("Не удалось скопировать", "error", 2000));
   });
 }
 
@@ -1314,7 +1547,7 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
-const ADMIN_SCREENS = ["overview", "interfaces", "tunnels", "routing", "dns", "notify", "mtproto", "cover"];
+const ADMIN_SCREENS = ["overview", "interfaces", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover"];
 let requestedAdminScreen = "";
 
 function currentAdminScreen() {
@@ -3288,7 +3521,7 @@ function initRoutingPanel(state) {
         const wr = d && d.amnezia_dns_watch;
         if (state.geo && state.geo.domainMode && wr && wr.container_present === false) {
           toast(
-            wr.detail || "Отсутствует сервис AmneziaDNS — установите его на сервер из приложения AmneziaVPN.",
+            wr.detail || "Отсутствует сервис AmneziaDNS — установите его на экране AmneziaVPN.",
             "warn",
             7000,
           );
@@ -3523,6 +3756,7 @@ async function main() {
   applyTunnelHealthDefaults();
   initDualTunnels(state);
   initAmneziaSetupBanner();
+  initAmneziaPanel();
   initWebUiUpdateBanner();
   initMtprotoPanel(state);
   initDnsPanel();
@@ -3539,12 +3773,14 @@ async function main() {
   initRoutingPanel(state);
   await refreshSystemMetrics(state);
   await refreshMtprotoState(state);
+  await refreshAmneziaState();
   await refreshDnsPanel();
   await refreshNotificationsPanel();
   await refreshCoverPanel();
   setInterval(() => refreshTunnelsState(state), 5000);
   setInterval(() => refreshSystemMetrics(state), 2000);
   setInterval(() => refreshMtprotoState(state), 5000);
+  setInterval(() => refreshAmneziaState(), 8000);
   setInterval(() => refreshDnsPanel(), 12000);
 }
 

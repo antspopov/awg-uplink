@@ -201,6 +201,8 @@ rm -f -- \
 	/usr/local/sbin/awg-mtproto-install.sh \
 	/usr/local/sbin/awg-ntfy-install.sh \
 	/usr/local/sbin/awg-ntfy-notify.py \
+	/usr/local/sbin/awg-uplink-amnezia-install.sh \
+	/usr/local/sbin/awg-uplink-amnezia-clients.py \
 	/usr/local/sbin/awg-uplink-tunnel-manage.py \
 	/usr/local/sbin/awg-webui-self-update.sh
 

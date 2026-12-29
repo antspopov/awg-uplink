@@ -48,6 +48,47 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw in ("1", "true", "yes", "on", "y")
 
 
+def _amnezia_clients_script() -> str:
+    candidates = [
+        "/usr/local/sbin/awg-uplink-amnezia-clients.py",
+        str(Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-amnezia-clients.py"),
+        str(Path("/opt/awg-uplink/lib/awg-uplink-amnezia-clients.py")),
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return candidates[0]
+
+
+def _amnezia_install_script() -> str:
+    candidates = [
+        "/usr/local/sbin/awg-uplink-amnezia-install.sh",
+        str(Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-amnezia-install.sh"),
+        str(Path("/opt/awg-uplink/lib/awg-uplink-amnezia-install.sh")),
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return candidates[0]
+
+
+def _run_amnezia_clients(args: list[str], timeout: float = 40.0) -> tuple[int, dict]:
+    script = _amnezia_clients_script()
+    if not Path(script).is_file():
+        return 1, {"ok": False, "error": "Скрипт управления пользователями AmneziaVPN не установлен."}
+    rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    payload: dict = {}
+    try:
+        parsed = json.loads(out or "{}")
+        if isinstance(parsed, dict):
+            payload = parsed
+    except json.JSONDecodeError:
+        payload = {"ok": False, "error": "Некорректный ответ управления AmneziaVPN."}
+    if rc != 0 and payload.get("ok") is not False:
+        payload = {"ok": False, "error": (err or out or "ошибка управления AmneziaVPN").strip()}
+    return rc, payload
+
+
 def _webui_sessions_file() -> Path:
     return Path(os.environ.get("AWG_WEBUI_SESSIONS_FILE", "/var/lib/awg-uplink-webui/sessions.json"))
 
@@ -320,6 +361,16 @@ def _validate_toml_text(cfg_text: str) -> tuple[bool, str]:
     except Exception as ex:
         return False, str(ex)
 
+
+_AMNEZIA_INSTALL_LOCK = threading.Lock()
+_AMNEZIA_INSTALL_STATE: dict = {
+    "running": False,
+    "started_at": 0,
+    "finished_at": 0,
+    "ok": None,
+    "error": "",
+    "log": "",
+}
 
 _MTPROTO_INSTALL_LOCK = threading.Lock()
 _MTPROTO_INSTALL_STATE: dict = {
@@ -2306,7 +2357,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return rc == 0 and (out or "").strip() == "active"
 
     _MSG_AMNEZIA_DNS_MISSING = (
-        "Отсутствует сервис AmneziaDNS — установите его на сервер из приложения AmneziaVPN."
+        "Отсутствует сервис AmneziaDNS — установите его на экране AmneziaVPN."
     )
 
     def _docker_container_running(self, name: str) -> bool:
@@ -3976,6 +4027,46 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             return self._detect_tunnel_middle_nat_ip()
         return egress_ip
 
+    def _amnezia_install_status(self) -> dict:
+        with _AMNEZIA_INSTALL_LOCK:
+            return dict(_AMNEZIA_INSTALL_STATE)
+
+    def _set_amnezia_install_status(self, **updates):
+        with _AMNEZIA_INSTALL_LOCK:
+            _AMNEZIA_INSTALL_STATE.update(updates)
+
+    def _api_amnezia_state(self):
+        rc, payload = _run_amnezia_clients(["status"], timeout=40.0)
+        payload["install"] = self._amnezia_install_status()
+        if rc != 0 and not payload.get("error"):
+            payload["ok"] = False
+            payload["error"] = "Не удалось прочитать пользователей AmneziaVPN."
+        return self._send_json(200 if rc == 0 else 500, payload)
+
+    def _run_amnezia_install_worker(self):
+        script = _amnezia_install_script()
+        self._set_amnezia_install_status(running=True, started_at=int(time.time()), finished_at=0, ok=None, error="", log="")
+        try:
+            if not Path(script).is_file():
+                raise RuntimeError("Скрипт установки AmneziaVPN не найден.")
+            rc, out, err = _run(["bash", script], timeout=900.0)
+            log_text = ((out or "") + ("\n" + err if err else "")).strip()
+            # Install logs must not include private keys; the script never prints them.
+            self._set_amnezia_install_status(
+                running=False,
+                finished_at=int(time.time()),
+                ok=(rc == 0),
+                error="" if rc == 0 else (err or out or "установка AmneziaVPN не удалась").strip()[:500],
+                log=log_text[-4000:],
+            )
+        except Exception as ex:
+            self._set_amnezia_install_status(
+                running=False,
+                finished_at=int(time.time()),
+                ok=False,
+                error=str(ex)[:500],
+            )
+
     def _mtproto_install_status(self) -> dict:
         with _MTPROTO_INSTALL_LOCK:
             st = dict(_MTPROTO_INSTALL_STATE)
@@ -4745,10 +4836,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(401, "Unauthorized")
             return self._api_mtproto_state()
 
+        if sp == "/api/amnezia/state":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_amnezia_state()
+
         if sp == "/api/mtproto/install/status":
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
             return self._send_json(200, self._mtproto_install_status())
+
+        if sp == "/api/amnezia/install/status":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._send_json(200, self._amnezia_install_status())
 
         if sp == "/api/notifications/config":
             if self._auth_enabled and not self._session_user():
@@ -5076,6 +5177,62 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             if routing_err:
                 resp["routing_apply_error"] = routing_err
             return self._send_json(200, resp)
+
+        if sp == "/api/amnezia/install":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            st = self._amnezia_install_status()
+            if st.get("running"):
+                return self._send_json(200, {"ok": True, "started": False, "running": True, "status": st})
+            t = threading.Thread(target=self._run_amnezia_install_worker, daemon=True)
+            t.start()
+            return self._send_json(202, {"ok": True, "started": True, "running": True, "status": self._amnezia_install_status()})
+
+        if sp == "/api/amnezia/users/create":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            container = str(body.get("container") or "").strip()
+            name = str(body.get("name") or "").strip()
+            if container not in ("amnezia-awg", "amnezia-awg2") or not name:
+                return self._send_text(400, "Нужны контейнер и имя пользователя.")
+            rc, payload = _run_amnezia_clients(["create", "--container", container, "--name", name], timeout=40.0)
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось создать пользователя."))
+            return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/users/rename":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            container = str(body.get("container") or "").strip()
+            client_id = str(body.get("id") or "").strip()
+            name = str(body.get("name") or "").strip()
+            if container not in ("amnezia-awg", "amnezia-awg2") or not client_id or not name:
+                return self._send_text(400, "Нужны контейнер, пользователь и новое имя.")
+            rc, payload = _run_amnezia_clients(
+                ["rename", "--container", container, "--id", client_id, "--name", name],
+                timeout=40.0,
+            )
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось переименовать пользователя."))
+            return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/users/revoke":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            container = str(body.get("container") or "").strip()
+            client_id = str(body.get("id") or "").strip()
+            if container not in ("amnezia-awg", "amnezia-awg2") or not client_id:
+                return self._send_text(400, "Нужны контейнер и пользователь.")
+            rc, payload = _run_amnezia_clients(
+                ["revoke", "--container", container, "--id", client_id],
+                timeout=40.0,
+            )
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось отозвать пользователя."))
+            return self._send_json(200, payload)
 
         if sp == "/api/tunnel/delete":
             if self._auth_enabled and not self._session_user():

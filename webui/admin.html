@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-32" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-32" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-34" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-34" />
   </head>
   <body>
     <div class="app">
@@ -28,7 +28,7 @@
           <div id="amneziaSetupNotice" class="topbar-notice hidden" role="status" aria-live="polite">
             <span class="topbar-notice__marker" aria-hidden="true"></span>
             <span class="topbar-notice__text topbar-notice__text--blink">
-              Для полноценной работы сервиса установите на сервер <strong>AmneziaVPN</strong>.
+              AmneziaVPN и AmneziaDNS ставятся вместе с сервисом. Если контейнеры ещё не готовы, откройте раздел AmneziaVPN.
             </span>
             <button class="btn btn--sm btn--ghost" type="button" id="amneziaSetupDetailsBtn">
               Подробнее
@@ -52,6 +52,7 @@
         <nav class="admin-nav" id="adminNav" aria-label="Разделы панели">
           <button type="button" class="admin-nav__btn is-active" data-screen="overview">Обзор</button>
           <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы</button>
+          <button type="button" class="admin-nav__btn" data-screen="amnezia" data-gated="1">AmneziaVPN</button>
           <button type="button" class="admin-nav__btn" data-screen="tunnels" data-gated="1">Туннели</button>
           <button type="button" class="admin-nav__btn" data-screen="routing" data-gated="1">Маршрутизация</button>
           <button type="button" class="admin-nav__btn" data-screen="dns" data-gated="1">DNS</button>
@@ -201,6 +202,13 @@
                     <span class="status-text">health: неизвестно</span>
                   </div>
                 </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">AmneziaVPN</div>
+                  <div class="status" id="ovAmneziaStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не загружено</span>
+                  </div>
+                </div>
               </div>
             </section>
           </div>
@@ -325,6 +333,55 @@
           </div>
 
           <div id="ifaceConfigGate" class="iface-config-gate">
+          <div class="admin-screen" data-screen="amnezia" id="screen-amnezia" data-gated="1">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h2>AmneziaVPN</h2>
+              <div class="status" id="amneziaServiceStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не загружено</span>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Контейнеры</div>
+                <div class="status" id="amneziaDnsStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">AmneziaDNS: неизвестно</span>
+                </div>
+              </div>
+            </div>
+            <div class="help" id="amneziaContainersHelp">
+              Пользователи читаются из файлов контейнеров, которые использует приложение AmneziaVPN.
+              Существующие контейнеры не пересоздаются, пиры не стираются.
+            </div>
+            <div class="amnezia-containers" id="amneziaContainersBody"></div>
+            <div class="panel-actions">
+              <button class="btn btn--primary" id="amneziaInstallBtn" type="button">Установить AmneziaVPN и DNS</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Пользователи</div>
+                <div class="status" id="amneziaUsersStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не загружено</span>
+                </div>
+              </div>
+              <div class="users-head-right">
+                <div class="users-meta" id="amneziaUsersMeta">-- пользователей</div>
+              </div>
+            </div>
+            <div class="mtp-users-list" id="amneziaUsersBody"></div>
+            <div class="panel-actions">
+              <button class="btn" id="amneziaOpenAddUserBtn" type="button">Добавить пользователя</button>
+            </div>
+          </div>
+          </div>
+
           <div class="admin-screen" data-screen="tunnels" id="screen-tunnels" data-gated="1">
             <div class="card interface-tunnel-card">
               <div class="card-head">
@@ -612,10 +669,8 @@
                 спискам доменов (georouting) опция включена и заблокирована: DNS остаётся одним из источников имени, рядом со сниффингом.
               </div>
               <div class="help dns-amnezia-watch-apphint">
-                В приложении Amnezia VPN на сервере должен быть установлен сервис AmneziaDNS (контейнер):
-                Settings → Servers → Ваш сервер → Services → AmneziaDNS → Install.
-                Также необходимо включить пересылку DNS: Settings → Connections → Use AmneziaDNS.
-                Тогда клиенты шлют DNS в контейнер, а мы перенаправляем его на хостовый dnsmasq/dnscrypt.
+                Контейнер AmneziaDNS ставит этот сервис вместе с AmneziaVPN. Если контейнер уже есть, он сохраняется.
+                В конфиге клиента DNS должен указывать на AmneziaDNS, тогда запросы перенаправляются на хостовый dnsmasq/dnscrypt.
               </div>
               <div class="help">
                 Фоновый сервер проверяет конфигурацию примерно каждые 30 с; после подмены контейнер AmneziaDNS перезапускается
@@ -994,13 +1049,14 @@
     <div class="modal-overlay hidden" id="amneziaSetupModalOverlay" aria-hidden="true">
       <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="amneziaSetupModalTitle">
         <div class="modal-head">
-          <div class="modal-title" id="amneziaSetupModalTitle">Установка AmneziaVPN на сервер</div>
+          <div class="modal-title" id="amneziaSetupModalTitle">AmneziaVPN и AmneziaDNS</div>
           <button class="icon-btn" id="amneziaSetupModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
         </div>
         <div class="modal-body modal-body--prose">
           <p>
-            Серверные компоненты <strong>AmneziaVPN</strong> нужно ставить через <strong>мобильное приложение AmneziaVPN</strong>:
-            добавьте этот сервер в приложении (SSH-доступ) и выполните шаги мастера установки на машину.
+            Сервис ставит <strong>AmneziaVPN</strong> и <strong>AmneziaDNS</strong> сам, в том же виде контейнеров, который ожидает приложение AmneziaVPN.
+            Если контейнеры <strong>amnezia-awg</strong>, <strong>amnezia-awg2</strong> или <strong>amnezia-dns</strong> уже есть, они сохраняются: их не пересоздают и пиры не стирают.
+            Пользователей можно смотреть и менять в панели. Приложение AmneziaVPN по-прежнему может управлять теми же файлами.
           </p>
           <p class="modal-body__label">Приложение на телефон</p>
           <div class="store-links">
@@ -1018,8 +1074,7 @@
               >App&nbsp;Store (iPhone / iPad)</a>
           </div>
           <p class="muted">
-            Установить <strong>AmneziaDNS</strong> рекомендуется: на DNS-панели он используется для доменной маршрутизации и
-            автоматической настройки DNS-watch (без него часть DNS/geo-функций будет ограничена).
+            <strong>AmneziaDNS</strong> нужен для доменной маршрутизации и DNS-watch. Если контейнер DNS уже есть, он тоже сохраняется.
           </p>
         </div>
         <div class="modal-actions">
@@ -1242,7 +1297,53 @@
     </div>
 
     <script src="./config.js"></script>
-    <script src="./app.js?v=20261229-32"></script>
+    <div class="modal-overlay hidden" id="amneziaUserModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="amneziaUserModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="amneziaUserModalTitle">Пользователь AmneziaVPN</div>
+          <button class="icon-btn" id="amneziaUserModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label for="amneziaUserContainer">Контейнер</label>
+            <select id="amneziaUserContainer"></select>
+          </div>
+          <div class="field">
+            <label for="amneziaUserName">Имя</label>
+            <input id="amneziaUserName" type="text" maxlength="64" autocomplete="off" />
+          </div>
+          <div class="help" id="amneziaUserModalHelp">Конфиг с закрытым ключом показывается один раз после создания.</div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="amneziaUserCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="amneziaUserSaveBtn" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="amneziaConfigModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="amneziaConfigModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="amneziaConfigModalTitle">Конфиг нового пользователя</div>
+          <button class="icon-btn" id="amneziaConfigModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help">Скопируйте конфиг сейчас. Повторно закрытый ключ панель не показывает.</div>
+          <div class="amnezia-qr-wrap"><canvas id="amneziaConfigQrCanvas" width="220" height="220"></canvas></div>
+          <textarea id="amneziaConfigText" rows="14" readonly></textarea>
+          <div class="field">
+            <label for="amneziaVpnUri">vpn://</label>
+            <textarea id="amneziaVpnUri" rows="3" readonly></textarea>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="amneziaConfigCopyBtn" type="button">Копировать конфиг</button>
+          <button class="btn btn--primary" id="amneziaConfigOkBtn" type="button">Готово</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261229-34"></script>
   </body>
 </html>
 

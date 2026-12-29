@@ -111,6 +111,15 @@ post_update_refresh_services() {
     python3 /usr/local/sbin/awg-uplink-mihomo-apply.py || log "mihomo apply: предупреждение"
   fi
   install_awg_webui_ifaces_networkd_hook
+  install_amnezia_vpn_stack
+}
+
+# Existing amnezia-awg / amnezia-awg2 / amnezia-dns containers stay untouched.
+install_amnezia_vpn_stack() {
+  if [[ -x /usr/local/sbin/awg-uplink-amnezia-install.sh ]]; then
+    log "AmneziaVPN и AmneziaDNS: установка или сохранение существующих контейнеров..."
+    bash /usr/local/sbin/awg-uplink-amnezia-install.sh || log "warning: установка AmneziaVPN/AmneziaDNS не удалась"
+  fi
 }
 
 # netplan apply reconfigures systemd-networkd and drops ip rules that live
@@ -830,6 +839,8 @@ fi
 [[ -f "$LIB_SRC/awg-mtproto-install.sh" ]] || die "missing mtproto install script in lib/"
 [[ -f "$LIB_SRC/awg-ntfy-install.sh" ]] || die "missing ntfy install script in lib/"
 [[ -f "$LIB_SRC/awg-ntfy-notify.py" ]] || die "missing ntfy notify script in lib/"
+[[ -f "$LIB_SRC/awg-uplink-amnezia-install.sh" ]] || die "missing amnezia install script in lib/"
+[[ -f "$LIB_SRC/awg-uplink-amnezia-clients.py" ]] || die "missing amnezia clients script in lib/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" ]] || die "missing dns refresh unit in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" ]] || die "missing dns refresh timer in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-amnezia-dns-watch.service" ]] || die "missing amnezia dns watch unit in systemd/"
@@ -889,6 +900,8 @@ install -m 755 "$LIB_SRC/awg-uplink-firewall-apply.py" "$APP_ROOT/lib/awg-uplink
 install -m 755 "$LIB_SRC/awg-mtproto-install.sh" "$APP_ROOT/lib/awg-mtproto-install.sh"
 install -m 755 "$LIB_SRC/awg-ntfy-install.sh" "$APP_ROOT/lib/awg-ntfy-install.sh"
 install -m 755 "$LIB_SRC/awg-ntfy-notify.py" "$APP_ROOT/lib/awg-ntfy-notify.py"
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" "$APP_ROOT/lib/awg-uplink-amnezia-install.sh"
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" "$APP_ROOT/lib/awg-uplink-amnezia-clients.py"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" "$APP_ROOT/systemd/awg-uplink-dns-refresh.service"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" "$APP_ROOT/systemd/awg-uplink-dns-refresh.timer"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-amnezia-dns-watch.service" "$APP_ROOT/systemd/awg-uplink-amnezia-dns-watch.service"
@@ -914,6 +927,8 @@ install -m 755 "$LIB_SRC/awg-uplink-firewall-apply.py" /usr/local/sbin/awg-uplin
 install -m 755 "$LIB_SRC/awg-mtproto-install.sh" /usr/local/sbin/awg-mtproto-install.sh
 install -m 755 "$LIB_SRC/awg-ntfy-install.sh" /usr/local/sbin/awg-ntfy-install.sh
 install -m 755 "$LIB_SRC/awg-ntfy-notify.py" /usr/local/sbin/awg-ntfy-notify.py
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" /usr/local/sbin/awg-uplink-amnezia-install.sh
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" /usr/local/sbin/awg-uplink-amnezia-clients.py
 install -m 755 "$LIB_SRC/awg-webui-self-update.sh" /usr/local/sbin/awg-webui-self-update.sh
 
 log "Installing systemd units..."
@@ -941,6 +956,7 @@ if [[ $UPDATE_FILES_ONLY -eq 1 ]]; then
     AWG_WEBUI_CFG_DIR="$CFG_DIR" AWG_NTFY_UPDATE_ONLY=1 bash /usr/local/sbin/awg-ntfy-install.sh || log "warning: awg-ntfy-install failed"
   fi
   amneziawg_reload_kmod
+  install_amnezia_vpn_stack
   post_update_refresh_services
   if [[ "${AWG_WEBUI_RESTART_DEFER:-0}" == "1" ]]; then
     # Self-update: post-update уже выполнен; откладываем только restart webui (ответ API успеет уйти).
@@ -1147,6 +1163,8 @@ configure_nginx_reverse_proxy
 
 log "Installing ntfy push notifications..."
 AWG_WEBUI_CFG_DIR="$CFG_DIR" bash /usr/local/sbin/awg-ntfy-install.sh || log "warning: awg-ntfy-install failed (push notifications unavailable)"
+
+install_amnezia_vpn_stack
 
 log "Bootstrap completed."
 print_final_summary

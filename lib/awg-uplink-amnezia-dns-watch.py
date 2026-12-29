@@ -172,7 +172,7 @@ def write_state(
 
 
 _MSG_NO_CONTAINER = (
-    "Отсутствует сервис AmneziaDNS — установите его на сервер из приложения AmneziaVPN"
+    "Отсутствует сервис AmneziaDNS — установите его на экране AmneziaVPN"
 )
 
 
