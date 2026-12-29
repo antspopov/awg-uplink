@@ -841,6 +841,7 @@ fi
 [[ -f "$LIB_SRC/awg-ntfy-notify.py" ]] || die "missing ntfy notify script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-amnezia-install.sh" ]] || die "missing amnezia install script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-amnezia-clients.py" ]] || die "missing amnezia clients script in lib/"
+[[ -f "$LIB_SRC/awg-uplink-amnezia-admins.py" ]] || die "missing amnezia admins script in lib/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" ]] || die "missing dns refresh unit in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" ]] || die "missing dns refresh timer in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-amnezia-dns-watch.service" ]] || die "missing amnezia dns watch unit in systemd/"
@@ -902,6 +903,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-install.sh" "$APP_ROOT/lib/awg-ntfy-install.sh
 install -m 755 "$LIB_SRC/awg-ntfy-notify.py" "$APP_ROOT/lib/awg-ntfy-notify.py"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" "$APP_ROOT/lib/awg-uplink-amnezia-install.sh"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" "$APP_ROOT/lib/awg-uplink-amnezia-clients.py"
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-admins.py" "$APP_ROOT/lib/awg-uplink-amnezia-admins.py"
 install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" "$APP_ROOT/lib/awg-uplink-webui-reset-admin.py"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" "$APP_ROOT/systemd/awg-uplink-dns-refresh.service"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" "$APP_ROOT/systemd/awg-uplink-dns-refresh.timer"
@@ -930,6 +932,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-install.sh" /usr/local/sbin/awg-ntfy-install.s
 install -m 755 "$LIB_SRC/awg-ntfy-notify.py" /usr/local/sbin/awg-ntfy-notify.py
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" /usr/local/sbin/awg-uplink-amnezia-install.sh
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" /usr/local/sbin/awg-uplink-amnezia-clients.py
+install -m 755 "$LIB_SRC/awg-uplink-amnezia-admins.py" /usr/local/sbin/awg-uplink-amnezia-admins.py
 install -m 755 "$LIB_SRC/awg-webui-self-update.sh" /usr/local/sbin/awg-webui-self-update.sh
 install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" /usr/local/sbin/awg-uplink-webui-reset-admin
 

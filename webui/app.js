@@ -777,6 +777,171 @@ function clearAmneziaConfigModal() {
   $("amneziaConfigQrError").classList.add("hidden");
 }
 
+let amneziaShareChunks = [];
+let amneziaShareChunkIndex = 0;
+
+function clearAmneziaShareModal() {
+  amneziaShareChunks = [];
+  amneziaShareChunkIndex = 0;
+  $("amneziaShareHost").textContent = "—";
+  $("amneziaSharePort").textContent = "—";
+  $("amneziaShareUser").textContent = "—";
+  $("amneziaShareVpnUri").value = "";
+  $("amneziaSharePrivateKey").value = "";
+  $("amneziaShareQrMeta").textContent = "QR для приложения AmneziaVPN";
+  $("amneziaShareQrError").classList.add("hidden");
+  const canvas = $("amneziaShareQrCanvas");
+  const ctx = canvas && canvas.getContext("2d");
+  if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+async function renderAmneziaShareQr() {
+  const canvas = $("amneziaShareQrCanvas");
+  const err = $("amneziaShareQrError");
+  err.classList.add("hidden");
+  const chunk = amneziaShareChunks[amneziaShareChunkIndex] || "";
+  const total = amneziaShareChunks.length;
+  $("amneziaShareQrPrevBtn").disabled = amneziaShareChunkIndex <= 0;
+  $("amneziaShareQrNextBtn").disabled = amneziaShareChunkIndex >= total - 1;
+  $("amneziaShareQrMeta").textContent = total > 1
+    ? `QR ${amneziaShareChunkIndex + 1} из ${total}. В приложении AmneziaVPN отсканируйте все коды по очереди.`
+    : "QR для приложения AmneziaVPN";
+  if (!chunk) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    return;
+  }
+  try {
+    await drawAmneziaQr(canvas, chunk, amneziaQrPixelSize("modal"));
+  } catch {
+    err.classList.remove("hidden");
+  }
+}
+
+async function openAmneziaShare(share) {
+  const data = share || {};
+  $("amneziaShareHost").textContent = data.host || "—";
+  $("amneziaSharePort").textContent = data.port ? String(data.port) : "—";
+  $("amneziaShareUser").textContent = data.username || "—";
+  $("amneziaShareVpnUri").value = data.vpn_uri || "";
+  $("amneziaSharePrivateKey").value = data.private_key || "";
+  amneziaShareChunks = Array.isArray(data.qr_chunks) ? data.qr_chunks.map((item) => String(item || "")).filter(Boolean) : [];
+  amneziaShareChunkIndex = 0;
+  openModal("amneziaShareModalOverlay");
+  await renderAmneziaShareQr();
+}
+
+function renderAmneziaAdmins(payload) {
+  const admins = Array.isArray(payload && payload.admins) ? payload.admins : [];
+  const active = admins.filter((row) => !row.disabled);
+  $("amneziaAdminsMeta").textContent = `${active.length} администраторов`;
+  const list = $("amneziaAdminsBody");
+  list.innerHTML = "";
+  if (!admins.length) {
+    list.innerHTML = `<div class="help">Администраторов AmneziaVPN пока нет.</div>`;
+  }
+  for (const admin of admins) {
+    const row = document.createElement("div");
+    row.className = "amnezia-user-item";
+    const state = admin.disabled ? "отозван" : "активен";
+    const host = admin.host ? `${admin.host}:${admin.port || 22}` : "—";
+    row.innerHTML = `
+      <div class="mtp-user-main">
+        <div class="mtp-user-name">${escapeHtml(admin.name || "Без имени")}</div>
+        <div class="mtp-user-meta">${escapeHtml(admin.username || "")}</div>
+      </div>
+      <div>${escapeHtml(host)}</div>
+      <div class="mtp-user-meta">${escapeHtml(state)}</div>
+      <div class="mtp-user-actions">
+        <button class="mini-btn user-action" data-amn-admin-share="${escapeHtml(admin.id || "")}" type="button" ${admin.disabled ? "disabled" : ""}>Показать доступ</button>
+        <button class="mini-btn mini-btn--danger user-action" data-amn-admin-revoke="${escapeHtml(admin.id || "")}" type="button" ${admin.disabled ? "disabled" : ""}>Отозвать</button>
+      </div>
+    `;
+    list.appendChild(row);
+  }
+  setStatusById("amneziaAdminsStatus", active.length ? "dot--ok" : "dot--muted", active.length ? `${active.length} активных` : "нет администраторов");
+}
+
+async function refreshAmneziaAdmins() {
+  try {
+    const payload = await fetchJson("/api/amnezia/admins");
+    if (!payload) return;
+    renderAmneziaAdmins(payload);
+  } catch {
+    setStatusById("amneziaAdminsStatus", "dot--bad", "ошибка загрузки");
+  }
+}
+
+function initAmneziaAdmins() {
+  $("amneziaOpenAddAdminBtn").addEventListener("click", () => {
+    $("amneziaAdminName").value = "";
+    openModal("amneziaAdminModalOverlay");
+    $("amneziaAdminName").focus();
+  });
+  $("amneziaAdminModalCloseBtn").addEventListener("click", () => closeModal("amneziaAdminModalOverlay"));
+  $("amneziaAdminCancelBtn").addEventListener("click", () => closeModal("amneziaAdminModalOverlay"));
+  $("amneziaAdminSaveBtn").addEventListener("click", async () => {
+    const name = $("amneziaAdminName").value;
+    try {
+      const created = await postJson("/api/amnezia/admins/create", { name });
+      closeModal("amneziaAdminModalOverlay");
+      await refreshAmneziaAdmins();
+      await openAmneziaShare(created.share || {});
+    } catch (e) {
+      toast(String(e.message || e), "error", 3200);
+    }
+  });
+  $("amneziaAdminsBody").addEventListener("click", async (ev) => {
+    const shareBtn = ev.target.closest("[data-amn-admin-share]");
+    const revokeBtn = ev.target.closest("[data-amn-admin-revoke]");
+    if (shareBtn) {
+      const id = shareBtn.getAttribute("data-amn-admin-share") || "";
+      try {
+        const payload = await postJson("/api/amnezia/admins/share", { id });
+        await openAmneziaShare(payload.share || {});
+      } catch (e) {
+        toast(String(e.message || e), "error", 2800);
+      }
+      return;
+    }
+    if (!revokeBtn) return;
+    const id = revokeBtn.getAttribute("data-amn-admin-revoke") || "";
+    const ok = await confirmDelete({
+      title: "Отзыв администратора",
+      text: "Отозвать этого администратора AmneziaVPN? Ключ будет удалён, пользователь сервера отключён.",
+      confirmLabel: "Отозвать",
+    });
+    if (!ok) return;
+    try {
+      await postJson("/api/amnezia/admins/revoke", { id });
+      await refreshAmneziaAdmins();
+      toast("Администратор отозван", "ok", 1800);
+    } catch (e) {
+      toast(String(e.message || e), "error", 2800);
+    }
+  });
+  const closeShare = () => {
+    clearAmneziaShareModal();
+    closeModal("amneziaShareModalOverlay");
+  };
+  $("amneziaShareModalCloseBtn").addEventListener("click", closeShare);
+  $("amneziaShareOkBtn").addEventListener("click", closeShare);
+  $("amneziaShareQrPrevBtn").addEventListener("click", () => {
+    if (amneziaShareChunkIndex <= 0) return;
+    amneziaShareChunkIndex -= 1;
+    renderAmneziaShareQr().catch(() => {});
+  });
+  $("amneziaShareQrNextBtn").addEventListener("click", () => {
+    if (amneziaShareChunkIndex >= amneziaShareChunks.length - 1) return;
+    amneziaShareChunkIndex += 1;
+    renderAmneziaShareQr().catch(() => {});
+  });
+  $("amneziaShareCopyBtn").addEventListener("click", () => {
+    const text = $("amneziaShareVpnUri").value || "";
+    navigator.clipboard.writeText(text).then(() => toast("Строка доступа скопирована", "ok", 1600)).catch(() => toast("Не удалось скопировать", "error", 2000));
+  });
+}
+
 function initAmneziaPanel() {
   $("amneziaInstallBtn").addEventListener("click", async () => {
     await withBusyOverlay("Установка AmneziaVPN…", async () => {
@@ -4073,6 +4238,7 @@ async function main() {
   initDualTunnels(state);
   initAmneziaSetupBanner();
   initAmneziaPanel();
+  initAmneziaAdmins();
   initWebUiUpdateBanner();
   initMtprotoPanel(state);
   initDnsPanel();
@@ -4091,6 +4257,7 @@ async function main() {
   await refreshSystemMetrics(state);
   await refreshMtprotoState(state);
   await refreshAmneziaState();
+  await refreshAmneziaAdmins();
   await refreshDnsPanel();
   await refreshNotificationsPanel();
   await refreshCoverPanel();
@@ -4099,6 +4266,7 @@ async function main() {
   setInterval(() => refreshSystemMetrics(state), 2000);
   setInterval(() => refreshMtprotoState(state), 5000);
   setInterval(() => refreshAmneziaState(), 8000);
+  setInterval(() => refreshAmneziaAdmins(), 8000);
   setInterval(() => refreshDnsPanel(), 12000);
 }
 

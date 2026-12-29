@@ -2395,11 +2395,30 @@ textarea {
 }
 
 #amneziaConfigText,
-#amneziaVpnUri {
+#amneziaVpnUri,
+#amneziaShareVpnUri,
+#amneziaSharePrivateKey {
   width: 100%;
   box-sizing: border-box;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   font-size: 12px;
+}
+
+.amnezia-share-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+
+.amnezia-share-qr-nav {
+  justify-content: center;
+}
+
+@media (max-width: 720px) {
+  .amnezia-share-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 720px) {

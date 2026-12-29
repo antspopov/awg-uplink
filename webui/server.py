@@ -75,6 +75,35 @@ def _amnezia_install_script() -> str:
     return candidates[0]
 
 
+def _amnezia_admins_script() -> str:
+    candidates = [
+        "/usr/local/sbin/awg-uplink-amnezia-admins.py",
+        str(Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-amnezia-admins.py"),
+        str(Path("/opt/awg-uplink/lib/awg-uplink-amnezia-admins.py")),
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return candidates[0]
+
+
+def _run_amnezia_admins(args: list[str], timeout: float = 40.0) -> tuple[int, dict]:
+    script = _amnezia_admins_script()
+    if not Path(script).is_file():
+        return 1, {"ok": False, "error": "Скрипт администраторов AmneziaVPN не установлен."}
+    rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    payload: dict = {}
+    try:
+        parsed = json.loads(out or "{}")
+        if isinstance(parsed, dict):
+            payload = parsed
+    except json.JSONDecodeError:
+        payload = {"ok": False, "error": "Некорректный ответ администраторов AmneziaVPN."}
+    if rc != 0 and payload.get("ok") is not False:
+        payload = {"ok": False, "error": (err or "ошибка администраторов AmneziaVPN").strip()}
+    return rc, payload
+
+
 def _run_amnezia_clients(args: list[str], timeout: float = 40.0) -> tuple[int, dict]:
     script = _amnezia_clients_script()
     if not Path(script).is_file():
@@ -2625,6 +2654,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
         if "dns_transport_lock_enabled" in body:
             cfg["dns_transport_lock_enabled"] = self._coerce_dns_bool(body.get("dns_transport_lock_enabled"))
+            # Operator choice from the DNS panel. Later AmneziaDNS install must not override an off switch.
+            cfg["dns_transport_lock_manual"] = True
 
         cfg.pop("firewall", None)
         self._store_dns_config(cfg)
@@ -4921,6 +4952,15 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(401, "Unauthorized")
             return self._api_amnezia_state()
 
+        if sp == "/api/amnezia/admins":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            rc, payload = _run_amnezia_admins(["list"], timeout=20.0)
+            if rc != 0 and not payload.get("error"):
+                payload["ok"] = False
+                payload["error"] = "Не удалось прочитать администраторов AmneziaVPN."
+            return self._send_json(200 if rc == 0 else 500, payload)
+
         if sp == "/api/mtproto/install/status":
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
@@ -5334,6 +5374,42 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             )
             if rc != 0 or not payload.get("ok"):
                 return self._send_text(400, str(payload.get("error") or "Не удалось переименовать пользователя."))
+            return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/admins/create":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            name = str(body.get("name") or "").strip()
+            if not name:
+                return self._send_text(400, "Нужно имя администратора.")
+            rc, payload = _run_amnezia_admins(["create", "--name", name], timeout=40.0)
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось создать администратора."))
+            return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/admins/share":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            admin_id = str(body.get("id") or "").strip()
+            if not admin_id:
+                return self._send_text(400, "Нужен администратор.")
+            rc, payload = _run_amnezia_admins(["share", "--id", admin_id], timeout=40.0)
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось показать доступ."))
+            return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/admins/revoke":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            admin_id = str(body.get("id") or "").strip()
+            if not admin_id:
+                return self._send_text(400, "Нужен администратор.")
+            rc, payload = _run_amnezia_admins(["revoke", "--id", admin_id], timeout=40.0)
+            if rc != 0 or not payload.get("ok"):
+                return self._send_text(400, str(payload.get("error") or "Не удалось отозвать администратора."))
             return self._send_json(200, payload)
 
         if sp == "/api/amnezia/users/revoke":

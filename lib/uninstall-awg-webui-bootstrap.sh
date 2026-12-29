@@ -178,6 +178,11 @@ if [[ -x /usr/local/sbin/awg-uplink-firewall-apply.py ]]; then
 	AWG_FW_ENABLED=0 AWG_WEBUI_CFG_DIR="$CFG_DIR" python3 /usr/local/sbin/awg-uplink-firewall-apply.py 2>/dev/null || true
 fi
 
+if [[ -x /usr/local/sbin/awg-uplink-amnezia-admins.py ]]; then
+	log "отключение администраторов AmneziaVPN"
+	AWG_WEBUI_CFG_DIR="$CFG_DIR" python3 /usr/local/sbin/awg-uplink-amnezia-admins.py disable-all >/dev/null || true
+fi
+
 log "удаление каталогов приложения и MTProto"
 rm -rf -- /opt/mtproto-proxy /opt/awg-uplink "$CFG_DIR" /var/lib/awg-uplink-webui
 rm -f -- "$WG_CONF"
@@ -203,6 +208,7 @@ rm -f -- \
 	/usr/local/sbin/awg-ntfy-notify.py \
 	/usr/local/sbin/awg-uplink-amnezia-install.sh \
 	/usr/local/sbin/awg-uplink-amnezia-clients.py \
+	/usr/local/sbin/awg-uplink-amnezia-admins.py \
 	/usr/local/sbin/awg-uplink-tunnel-manage.py \
 	/usr/local/sbin/awg-webui-self-update.sh \
 	/usr/local/sbin/awg-uplink-webui-reset-admin
