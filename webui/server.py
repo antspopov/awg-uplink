@@ -308,7 +308,45 @@ def _fetch_remote_version(repo: str, branch: str) -> str:
     return best
 
 
-def _fetch_branch_commit(repo: str, branch: str) -> str:
+def _commit_sha(value: str) -> str:
+    hex_only = re.sub(r"[^0-9a-fA-F]", "", value or "")
+    if len(hex_only) >= 7:
+        return hex_only.lower()
+    return ""
+
+
+def _fetch_branch_commit_atom(repo: str, branch: str) -> str:
+    """Branch tip from the public commits feed. This is not the REST commits API."""
+    br_q = urllib.parse.quote(branch, safe="")
+    try:
+        text = _http_get_text(
+            f"https://github.com/{repo}/commits/{br_q}.atom",
+            timeout=12.0,
+        )
+    except Exception:
+        return ""
+    m = re.search(r"Grit::Commit/([0-9a-fA-F]{7,40})", text or "")
+    return _commit_sha(m.group(1) if m else "")
+
+
+def _fetch_branch_commit_git(repo: str, branch: str) -> str:
+    try:
+        p = subprocess.run(
+            ["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{branch}"],
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+        )
+    except Exception:
+        return ""
+    if p.returncode != 0:
+        return ""
+    line = (p.stdout or "").splitlines()[0] if p.stdout else ""
+    sha = line.split()[0] if line.split() else ""
+    return _commit_sha(sha)
+
+
+def _fetch_branch_commit_api(repo: str, branch: str) -> str:
     br_q = urllib.parse.quote(branch, safe="")
     try:
         data = _http_get_json(
@@ -316,10 +354,49 @@ def _fetch_branch_commit(repo: str, branch: str) -> str:
             timeout=12.0,
         )
         if isinstance(data, dict):
-            return str(data.get("sha") or "").strip()
+            return _commit_sha(str(data.get("sha") or ""))
     except Exception:
         pass
     return ""
+
+
+def _fetch_branch_commit(repo: str, branch: str) -> str:
+    """Resolve the branch commit. Call the commits API only when the feed and git have no SHA."""
+    for getter in (
+        _fetch_branch_commit_atom,
+        _fetch_branch_commit_git,
+        _fetch_branch_commit_api,
+    ):
+        sha = getter(repo, branch)
+        if sha:
+            return sha
+    return ""
+
+
+def _dev_commit_sidecar_path() -> Path:
+    return Path(__file__).resolve().parent.parent / ".dev-commit"
+
+
+def _restore_dev_version_commit() -> None:
+    """If VERSION is 2.0.0-dev without a commit, write the short commit back."""
+    cur = _read_installed_app_version()
+    parsed = _parse_dev_version(cur)
+    if not parsed or parsed[1]:
+        return
+    sha = _commit_sha(_read_text(str(_dev_commit_sidecar_path()), ""))
+    if not sha:
+        repo = (os.environ.get("AWG_UI_UPDATE_REPO") or "antspopov/awg-uplink").strip()
+        if "/" not in repo:
+            repo = "antspopov/awg-uplink"
+        sha = _fetch_branch_commit(repo, "dev")
+    short = _short_commit(sha)
+    if not short:
+        return
+    ver_path = Path(__file__).resolve().parent.parent / "VERSION"
+    try:
+        _write_text(str(ver_path), f"{_plain_version(cur)}-dev {short}\n")
+    except Exception:
+        pass
 
 
 def _http_get_text(url: str, timeout: float = 8.0) -> str:
@@ -4115,6 +4192,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         branch = str(info.get("update_branch") or "main")
         env = os.environ.copy()
         env.setdefault("DEBIAN_FRONTEND", "noninteractive")
+        env["AWG_UPLINK_REPO"] = repo
+        env["AWG_UPLINK_UPDATE_BRANCH"] = branch
+        latest_parsed = _parse_dev_version(str(info.get("update_latest_version") or ""))
+        if latest_parsed and latest_parsed[1]:
+            env["AWG_UPLINK_COMMIT"] = latest_parsed[1]
         p = subprocess.run(
             ["/bin/bash", script, repo, branch],
             capture_output=True,
@@ -4134,12 +4216,25 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         with _UPDATE_CHECK_LOCK:
             _UPDATE_CHECK_CACHE.clear()
         latest = str(info.get("update_latest_version") or "").strip()
+        stamped = self._read_local_version()
+        latest_dev = _parse_dev_version(latest)
+        stamped_dev = _parse_dev_version(stamped)
+        if latest_dev and not latest_dev[1]:
+            if stamped_dev and stamped_dev[1]:
+                latest = stamped
+            else:
+                commit = _commit_sha(_read_text(str(_dev_commit_sidecar_path()), ""))
+                if not commit:
+                    commit = _fetch_branch_commit(repo, branch)
+                if commit:
+                    latest = _format_dev_version(latest, commit)
         if latest:
             try:
                 ver_path = Path(__file__).resolve().parent.parent / "VERSION"
                 _write_text(str(ver_path), latest + "\n")
             except Exception:
                 pass
+        _restore_dev_version_commit()
         nv = self._read_local_version()
         return {"ok": True, "repo": repo, "branch": branch, "installed_version": nv}
 
@@ -5830,6 +5925,7 @@ def main():
         help="Disable auth (debug only)",
     )
     args = parser.parse_args()
+    _restore_dev_version_commit()
 
     auth_enabled = not args.no_auth
     realm = panel_admins.REALM

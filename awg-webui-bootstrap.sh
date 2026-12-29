@@ -41,9 +41,64 @@ fi
 log() { echo "${C_BLUE}[awg-webui-bootstrap]${C_RESET} $*"; }
 die() { echo "${C_RED}[awg-webui-bootstrap] ERROR:${C_RESET} $*" >&2; exit 1; }
 
+normalize_commit() {
+  local sha
+  sha=$(printf '%s' "${1:-}" | tr -cd '0-9a-fA-F')
+  if [[ ${#sha} -ge 7 ]]; then
+    printf '%s\n' "$sha"
+  fi
+}
+
+resolve_branch_commit() {
+  # Prefer a SHA already in hand, then the public commits feed and git.
+  # Call the commits API only when those sources did not provide the commit.
+  local repo="$1" ref="$2" sha="" atom=""
+  sha=$(normalize_commit "${AWG_UPLINK_COMMIT:-}")
+  if [[ -n "$sha" ]]; then
+    printf '%s\n' "$sha"
+    return 0
+  fi
+  if [[ -d "$ROOTDIR/.git" ]] && command -v git >/dev/null 2>&1; then
+    sha=$(git -C "$ROOTDIR" rev-parse HEAD 2>/dev/null || true)
+    sha=$(normalize_commit "$sha")
+    if [[ -n "$sha" ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+  atom=$(curl -fsSL -A "awg-uplink-webui-update/1.0" \
+    "https://github.com/${repo}/commits/${ref}.atom" 2>/dev/null || true)
+  if [[ -n "$atom" ]]; then
+    sha=$(printf '%s' "$atom" | python3 -c '
+import re, sys
+m = re.search(r"Grit::Commit/([0-9a-fA-F]{7,40})", sys.stdin.read())
+print(m.group(1) if m else "")
+' 2>/dev/null || true)
+    sha=$(normalize_commit "$sha")
+    if [[ -n "$sha" ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+  if command -v git >/dev/null 2>&1; then
+    sha=$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null | awk '{print $1; exit}')
+    sha=$(normalize_commit "$sha")
+    if [[ -n "$sha" ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+  sha=$(
+    curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: awg-uplink-webui-update/1.0" \
+      "https://api.github.com/repos/${repo}/commits/${ref}" \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha",""))' 2>/dev/null || true
+  )
+  normalize_commit "$sha"
+}
+
 stamp_dev_install_version() {
   # Branch dev keeps plain 2.0.0 in the repo; the installed string is 2.0.0-dev plus the commit.
-  local ver branch commit short base
+  local ver branch commit short base repo
   [[ -f "$APP_ROOT/VERSION" ]] || return 0
   ver=$(sed -n '1p' "$APP_ROOT/VERSION" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   branch="${AWG_UPLINK_UPDATE_BRANCH:-}"
@@ -53,15 +108,15 @@ stamp_dev_install_version() {
   if [[ "$branch" != "dev" && "$ver" != *-dev* ]]; then
     return 0
   fi
-  commit="${AWG_UPLINK_COMMIT:-}"
-  if [[ -z "$commit" ]] && command -v git >/dev/null 2>&1; then
-    commit=$(git -C "$ROOTDIR" rev-parse HEAD 2>/dev/null || true)
-  fi
+  repo="${AWG_UPLINK_REPO:-antspopov/awg-uplink}"
+  commit=$(resolve_branch_commit "$repo" "${branch:-dev}" || true)
   base=$(printf '%s' "$ver" | sed -E 's/^[vV]//; s/-dev.*//; s/[[:space:]].*//')
   [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
   short=$(printf '%s' "$commit" | tr -cd '0-9a-fA-F' | cut -c1-7 | tr 'A-F' 'a-f')
   if [[ -n "$short" ]]; then
     printf '%s\n' "${base}-dev ${short}" >"$APP_ROOT/VERSION"
+    printf '%s\n' "$commit" >"$APP_ROOT/.dev-commit"
+    chmod 644 "$APP_ROOT/.dev-commit" 2>/dev/null || true
   else
     printf '%s\n' "${base}-dev" >"$APP_ROOT/VERSION"
   fi

@@ -31,16 +31,58 @@ TOP=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d ! -name '*.tgz' | head -1)
 [[ -f "$TOP/awg-webui-bootstrap.sh" ]] || { echo "missing awg-webui-bootstrap.sh in archive"; exit 1; }
 
 export AWG_UPLINK_UPDATE_BRANCH="$REF"
-if COMMIT=$(
-  curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: awg-uplink-webui-update/1.0" \
-    "https://api.github.com/repos/${REPO}/commits/${REF}" \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha",""))' 2>/dev/null
-); then
-  COMMIT=$(printf '%s' "$COMMIT" | tr -cd '0-9a-fA-F')
-  if [[ -n "$COMMIT" ]]; then
-    export AWG_UPLINK_COMMIT="$COMMIT"
-    echo "Resolved ${REF} commit ${COMMIT:0:7}"
+export AWG_UPLINK_REPO="$REPO"
+
+normalize_commit() {
+  local sha
+  sha=$(printf '%s' "${1:-}" | tr -cd '0-9a-fA-F')
+  if [[ ${#sha} -ge 7 ]]; then
+    printf '%s\n' "$sha"
   fi
+}
+
+resolve_branch_commit() {
+  local repo="$1" ref="$2" sha="" atom=""
+  sha=$(normalize_commit "${AWG_UPLINK_COMMIT:-}")
+  if [[ -n "$sha" ]]; then
+    printf '%s\n' "$sha"
+    return 0
+  fi
+  atom=$(curl -fsSL -A "awg-uplink-webui-update/1.0" \
+    "https://github.com/${repo}/commits/${ref}.atom" 2>/dev/null || true)
+  if [[ -n "$atom" ]]; then
+    sha=$(printf '%s' "$atom" | python3 -c '
+import re, sys
+m = re.search(r"Grit::Commit/([0-9a-fA-F]{7,40})", sys.stdin.read())
+print(m.group(1) if m else "")
+' 2>/dev/null || true)
+    sha=$(normalize_commit "$sha")
+    if [[ -n "$sha" ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+  if command -v git >/dev/null 2>&1; then
+    sha=$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null | awk '{print $1; exit}')
+    sha=$(normalize_commit "$sha")
+    if [[ -n "$sha" ]]; then
+      printf '%s\n' "$sha"
+      return 0
+    fi
+  fi
+  # Commits API only when the feed and git did not already provide the SHA.
+  sha=$(
+    curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: awg-uplink-webui-update/1.0" \
+      "https://api.github.com/repos/${repo}/commits/${ref}" \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha",""))' 2>/dev/null || true
+  )
+  normalize_commit "$sha"
+}
+
+COMMIT=$(resolve_branch_commit "$REPO" "$REF" || true)
+if [[ -n "$COMMIT" ]]; then
+  export AWG_UPLINK_COMMIT="$COMMIT"
+  echo "Resolved ${REF} commit ${COMMIT:0:7}"
 fi
 
 export AWG_WEBUI_RESTART_DEFER=1
