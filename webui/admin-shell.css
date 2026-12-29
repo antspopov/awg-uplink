@@ -663,8 +663,8 @@ select:disabled option {
     position: static;
     top: auto;
     z-index: 30;
-    flex-direction: row;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
     min-height: 0;
     overflow: visible;
@@ -675,10 +675,11 @@ select:disabled option {
   }
 
   .admin-nav__btn {
-    flex: 0 1 auto;
+    width: 100%;
     color: var(--text);
+    text-align: center;
     white-space: nowrap;
-    padding: 8px 10px;
+    padding: 8px 8px;
     background: var(--cream);
     border: 1px solid var(--line);
   }
@@ -709,6 +710,14 @@ select:disabled option {
 }
 
 @media (max-width: 720px) {
+  .admin-nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-nav__btn:last-child {
+    grid-column: 1 / -1;
+  }
+
   .content {
     padding-top: 12px;
   }
