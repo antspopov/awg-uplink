@@ -248,6 +248,111 @@ def parse_kv_line(line: str) -> tuple[str, str] | None:
     return key, val
 
 
+AWG31_KEYS = (
+    "HeaderProtectionKey",
+    "ContentPaddingAddition",
+    "RekeyAfterTime",
+    "RekeyTimeout",
+    "RejectAfterTime",
+    "KeepaliveTimeout",
+    "MaxHandshakeAttempts",
+)
+AWG31_ONOFF_KEYS = ("RandomTrailers", "DisableCookies")
+SHOW_KEY_MAP = {
+    "jc": "Jc",
+    "jmin": "Jmin",
+    "jmax": "Jmax",
+    "s1": "S1",
+    "s2": "S2",
+    "s3": "S3",
+    "s4": "S4",
+    "h1": "H1",
+    "h2": "H2",
+    "h3": "H3",
+    "h4": "H4",
+    "i1": "I1",
+    "i2": "I2",
+    "i3": "I3",
+    "i4": "I4",
+    "i5": "I5",
+    "header protection key": "HeaderProtectionKey",
+    "content padding addition": "ContentPaddingAddition",
+    "rekey after time": "RekeyAfterTime",
+    "rekey timeout": "RekeyTimeout",
+    "reject after time": "RejectAfterTime",
+    "keepalive timeout": "KeepaliveTimeout",
+    "max handshake attempts": "MaxHandshakeAttempts",
+    "random trailers": "RandomTrailers",
+    "disable cookies": "DisableCookies",
+}
+
+
+def iface_value(iface: dict, key: str) -> str:
+    if key in iface:
+        return str(iface.get(key) or "").strip()
+    want = key.lower()
+    for raw_key, raw_val in iface.items():
+        if str(raw_key).lower() == want:
+            return str(raw_val or "").strip()
+    return ""
+
+
+def classify_amnezia_version(iface: dict) -> str:
+    """Return 3.1, 2.0, or 1.x from keys read inside the container. Empty if unknown."""
+    if not isinstance(iface, dict) or not iface:
+        return ""
+    if any(iface_value(iface, key) for key in AWG31_KEYS):
+        return "3.1"
+    for key in AWG31_ONOFF_KEYS:
+        val = iface_value(iface, key)
+        if val and val.lower() != "off":
+            return "3.1"
+    has_20 = bool(iface_value(iface, "S3") or iface_value(iface, "S4"))
+    if not has_20:
+        has_20 = any(iface_value(iface, f"I{i}") for i in range(1, 6))
+    if not has_20:
+        has_20 = any("-" in iface_value(iface, key) for key in ("H1", "H2", "H3", "H4"))
+    if has_20:
+        return "2.0"
+    if any(iface_value(iface, key) for key in ("Jc", "Jmin", "Jmax", "S1", "S2", "H1", "H2", "H3", "H4")):
+        return "1.x"
+    return ""
+
+
+def iface_from_show(text: str) -> dict:
+    iface: dict[str, str] = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.lower().startswith("interface:") or line.lower().startswith("peer:"):
+            if line.lower().startswith("peer:"):
+                break
+            continue
+        if ":" not in line:
+            continue
+        key, val = line.split(":", 1)
+        mapped = SHOW_KEY_MAP.get(key.strip().lower())
+        if not mapped:
+            continue
+        value = val.strip()
+        if value.lower() in {"(hidden)", "hidden", "(none)", "none"}:
+            value = "set" if mapped == "HeaderProtectionKey" else ""
+        if value:
+            iface[mapped] = value
+    return iface
+
+
+def read_amnezia_version(backend: DockerBackend, spec: dict, conf: str | None, running: bool) -> str:
+    if running:
+        show = backend.exec(spec["name"], [spec["bin"], "show", spec["iface"]], timeout=8.0)
+        if show.returncode == 0:
+            live = classify_amnezia_version(iface_from_show(show.stdout or ""))
+            if live:
+                return live
+    if conf:
+        return classify_amnezia_version(parse_server_config(conf)["interface"])
+    return ""
+
+
 def parse_server_config(text: str) -> dict:
     iface: dict[str, str] = {}
     peers: list[dict[str, str]] = []
@@ -568,6 +673,7 @@ def list_container_users(backend: DockerBackend, spec: dict, *, persist_discover
         info["error"] = "В контейнере нет конфигурации сервера."
         info["image"] = backend.container_image(name)
         info["version"] = backend.container_version(name, spec["dialect"])
+        info["amnezia_version"] = read_amnezia_version(backend, spec, None, running)
         info["dns_attached"] = backend.container_on_network(name, "amnezia-dns-net")
         return info
     parsed = parse_server_config(conf)
@@ -604,6 +710,7 @@ def list_container_users(backend: DockerBackend, spec: dict, *, persist_discover
     info["address"] = parsed["interface"].get("Address") or ""
     info["image"] = backend.container_image(name)
     info["version"] = backend.container_version(name, spec["dialect"])
+    info["amnezia_version"] = read_amnezia_version(backend, spec, conf, running)
     info["dns_attached"] = backend.container_on_network(name, "amnezia-dns-net")
     return info
 
@@ -639,6 +746,7 @@ def status_payload(backend: DockerBackend | None = None) -> dict:
             "name": "amnezia-dns",
             "image": dns_image,
             "version": dns_version,
+            "amnezia_version": "",
             "dns_attached": dns_attached,
         },
         "containers": containers,
@@ -851,6 +959,12 @@ PresharedKey = PSK
 AllowedIPs = 10.8.1.1/32
 """
     parsed = parse_server_config(conf)
+    assert classify_amnezia_version(parsed["interface"]) == "2.0"
+    assert classify_amnezia_version({"Jc": "4", "S3": "12", "S4": "12", "H1": "1"}) == "2.0"
+    assert classify_amnezia_version({"HeaderProtectionKey": "abc", "Jc": "4"}) == "3.1"
+    assert classify_amnezia_version({"RandomTrailers": "on"}) == "3.1"
+    assert classify_amnezia_version({}) == ""
+    assert classify_amnezia_version(iface_from_show("interface: awg0\n  header protection key: (hidden)\n  jc: 4\n")) == "3.1"
     assert parsed["interface"]["PrivateKey"] == "SERVERPRIVATE"
     assert parsed["interface"]["I1"] == "abc"
     assert parsed["peers"][0]["PublicKey"] == "PUB1"

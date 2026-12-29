@@ -600,8 +600,10 @@ function appendAmneziaContainerCard(body, item, dns, { userCount = null, dnsAtta
   };
   addMeta("Состояние", item.running ? "запущен" : "остановлен");
   if (userCount !== null) addMeta("Пользователи", String(userCount));
-  const image = amneziaImageOrVersion(item);
-  if (image) addMeta(item.version && !item.image ? "Версия" : "Образ", image);
+  const image = String((item && item.image) || "").trim();
+  if (image) addMeta("Образ", image);
+  const amneziaVersion = String((item && item.amnezia_version) || "").trim();
+  addMeta("Версия", amneziaVersion || "не удалось прочитать");
   addMeta("DNS", amneziaDnsStateText(dns, dnsAttached));
   const title = document.createElement("div");
   title.className = "amnezia-container-title";
@@ -635,6 +637,7 @@ function renderAmneziaState(state) {
       running: Boolean(dns.running),
       image: dns.image || "",
       version: dns.version || "",
+      amnezia_version: dns.amnezia_version || "",
     }, dns, {
       dnsAttached: Object.prototype.hasOwnProperty.call(dns, "dns_attached") ? Boolean(dns.dns_attached) : null,
     });
@@ -688,7 +691,14 @@ function renderAmneziaState(state) {
     setStatusById("amneziaUsersStatus", "dot--muted", "нет контейнеров");
   }
   const installBtn = $("amneziaInstallBtn");
+  const vpnRunning = containers.length > 0 && containers.every((c) => c.running);
+  const stackReady = vpnRunning && Boolean(dns.present) && Boolean(dns.running);
+  const hideInstall = stackReady && !install.running;
   installBtn.disabled = Boolean(install.running);
+  installBtn.hidden = hideInstall;
+  installBtn.classList.toggle("hidden", hideInstall);
+  const installActions = installBtn.closest(".panel-actions");
+  if (installActions) installActions.classList.toggle("hidden", hideInstall);
   installBtn.textContent = vpnOk && dns.present ? "Проверить и дополнить установку" : "Установить AmneziaVPN и DNS";
   const select = $("amneziaUserContainer");
   const prev = select.value;
