@@ -108,7 +108,10 @@ def _run_amnezia_clients(args: list[str], timeout: float = 40.0) -> tuple[int, d
     script = _amnezia_clients_script()
     if not Path(script).is_file():
         return 1, {"ok": False, "error": "Скрипт управления пользователями AmneziaVPN не установлен."}
-    rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    try:
+        rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, {"ok": False, "error": "Управление пользователями AmneziaVPN не ответило вовремя."}
     payload: dict = {}
     try:
         parsed = json.loads(out or "{}")

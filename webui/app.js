@@ -1021,6 +1021,8 @@ function initAmneziaPanel() {
     $("amneziaUserModalTitle").textContent = "Новый пользователь AmneziaVPN";
     $("amneziaUserName").value = "";
     $("amneziaUserContainer").disabled = false;
+    $("amneziaUserModalError").textContent = "";
+    $("amneziaUserModalError").classList.add("hidden");
     openModal("amneziaUserModalOverlay");
     $("amneziaUserName").focus();
   });
@@ -1029,19 +1031,29 @@ function initAmneziaPanel() {
   $("amneziaUserSaveBtn").addEventListener("click", async () => {
     const name = $("amneziaUserName").value;
     const container = $("amneziaUserContainer").value;
+    const errBox = $("amneziaUserModalError");
+    errBox.textContent = "";
+    errBox.classList.add("hidden");
     try {
       if (amneziaUserModalMode === "rename" && amneziaRenameTarget) {
-        await postJson("/api/amnezia/users/rename", {
-          container: amneziaRenameTarget.container,
-          id: amneziaRenameTarget.id,
-          name,
+        await withBusyOverlay("Сохраняем имя…", async () => {
+          await postJson("/api/amnezia/users/rename", {
+            container: amneziaRenameTarget.container,
+            id: amneziaRenameTarget.id,
+            name,
+          });
         });
         closeModal("amneziaUserModalOverlay");
         await refreshAmneziaState();
         toast("Имя сохранено", "ok", 1800);
         return;
       }
-      const created = await postJson("/api/amnezia/users/create", { container, name });
+      const created = await withBusyOverlay("Создаём пользователя…", async () =>
+        postJson("/api/amnezia/users/create", { container, name })
+      );
+      if (!created || !created.config_text) {
+        throw new Error("Сервер не вернул конфиг пользователя.");
+      }
       closeModal("amneziaUserModalOverlay");
       $("amneziaConfigText").value = created.config_text || "";
       $("amneziaVpnUri").value = created.vpn_uri || "";
@@ -1049,7 +1061,10 @@ function initAmneziaPanel() {
       await renderAmneziaQr(created.vpn_uri || created.config_text || "");
       await refreshAmneziaState();
     } catch (e) {
-      toast(String(e.message || e), "error", 3200);
+      const message = String(e.message || e);
+      errBox.textContent = message;
+      errBox.classList.remove("hidden");
+      toast(message, "error", 4200);
     }
   });
   $("amneziaUsersBody").addEventListener("click", async (ev) => {
@@ -1063,6 +1078,8 @@ function initAmneziaPanel() {
       };
       $("amneziaUserModalTitle").textContent = "Переименовать пользователя";
       $("amneziaUserName").value = renameBtn.getAttribute("data-amn-name") || "";
+      $("amneziaUserModalError").textContent = "";
+      $("amneziaUserModalError").classList.add("hidden");
       $("amneziaUserContainer").value = amneziaRenameTarget.container;
       $("amneziaUserContainer").disabled = true;
       openModal("amneziaUserModalOverlay");
@@ -1078,7 +1095,9 @@ function initAmneziaPanel() {
       });
       if (!ok) return;
       try {
-        await postJson("/api/amnezia/users/revoke", { container, id });
+        await withBusyOverlay("Отзываем пользователя…", async () => {
+          await postJson("/api/amnezia/users/revoke", { container, id });
+        });
         await refreshAmneziaState();
         toast("Пользователь отозван", "ok", 1800);
       } catch (e) {

@@ -102,15 +102,26 @@ class AmneziaError(Exception):
         self.status = status
 
 
+def _as_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return value
+
+
 def run(cmd: list[str], *, timeout: float = 30.0, input_text: str | None = None) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-        input=input_text,
-    )
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            input=input_text,
+        )
+    except subprocess.TimeoutExpired as ex:
+        return subprocess.CompletedProcess(cmd, 124, _as_text(ex.stdout), _as_text(ex.stderr) or "timeout")
 
 
 class DockerBackend:
@@ -200,9 +211,6 @@ class DockerBackend:
     def exec(self, name: str, argv: list[str], *, timeout: float = 20.0) -> subprocess.CompletedProcess:
         return run(["docker", "exec", name, *argv], timeout=timeout)
 
-    def exec_shell(self, name: str, script: str, *, timeout: float = 20.0) -> subprocess.CompletedProcess:
-        return run(["docker", "exec", name, "bash", "-c", script], timeout=timeout)
-
 
 def spec_for(name: str) -> dict:
     for item in CONTAINERS:
@@ -218,12 +226,35 @@ def docker_ok(backend: DockerBackend) -> bool:
     return p.returncode == 0
 
 
+LOCK_WAIT_SEC = 25.0
+SYNC_CONF_PATH = "/tmp/awg-uplink-sync.conf"
+SYNC_DROP_KEYS = {
+    "address",
+    "mtu",
+    "dns",
+    "table",
+    "preup",
+    "predown",
+    "postup",
+    "postdown",
+    "saveconfig",
+}
+
+
 @contextmanager
 def clients_lock():
     LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
     fh = open(LOCK_PATH, "a+", encoding="utf-8")
+    deadline = time.time() + LOCK_WAIT_SEC
     try:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise AmneziaError("Управление пользователями AmneziaVPN занято. Повторите попытку.", 503)
+                time.sleep(0.1)
         yield
     finally:
         try:
@@ -605,6 +636,145 @@ def ensure_running(backend: DockerBackend, name: str) -> None:
         raise AmneziaError(f"Контейнер {name} не запущен.", 500)
 
 
+def strip_for_syncconf(text: str) -> str:
+    """Drop awg-quick interface keys so the file can be passed to awg/wg syncconf."""
+    lines_out: list[str] = []
+    section = ""
+    for line in (text or "").splitlines():
+        raw = line.strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            section = raw[1:-1].strip().lower()
+            lines_out.append(line)
+            continue
+        if section == "interface":
+            body = line.split("#", 1)[0]
+            if "=" in body and body.split("=", 1)[0].strip().lower() in SYNC_DROP_KEYS:
+                continue
+        lines_out.append(line)
+    out = "\n".join(lines_out)
+    if out and not out.endswith("\n"):
+        out += "\n"
+    return out
+
+
+def interface_ready(backend: DockerBackend, spec: dict) -> bool:
+    shown = backend.exec(spec["name"], [spec["bin"], "show", spec["iface"]], timeout=8.0)
+    return shown.returncode == 0
+
+
+def live_peer_ids(backend: DockerBackend, spec: dict) -> set[str] | None:
+    shown = backend.exec(spec["name"], [spec["bin"], "show", spec["iface"], "peers"], timeout=8.0)
+    if shown.returncode != 0:
+        return None
+    return {line.strip() for line in (shown.stdout or "").splitlines() if line.strip()}
+
+
+def _remove_sync_file(backend: DockerBackend, name: str) -> None:
+    backend.exec(name, ["rm", "-f", SYNC_CONF_PATH], timeout=8.0)
+
+
+def _write_sync_file(backend: DockerBackend, spec: dict, conf: str) -> None:
+    stripped = strip_for_syncconf(conf)
+    if "privatekey" not in stripped.lower():
+        raise AmneziaError("В конфигурации сервера нет ключа интерфейса.", 500)
+    backend.write_file(spec["name"], SYNC_CONF_PATH, stripped)
+    backend.exec(spec["name"], ["chmod", "600", SYNC_CONF_PATH], timeout=8.0)
+
+
+def start_interface(backend: DockerBackend, spec: dict, conf: str) -> None:
+    """Bring the existing container interface up. The container itself is not recreated."""
+    if interface_ready(backend, spec):
+        return
+    backend.exec(spec["name"], [spec["quick"], "up", spec["config"]], timeout=25.0)
+    if interface_ready(backend, spec):
+        return
+    parsed = parse_server_config(conf)
+    added = backend.exec(
+        spec["name"],
+        ["ip", "link", "add", "dev", spec["iface"], "type", "amneziawg"],
+        timeout=10.0,
+    )
+    if added.returncode != 0 and not interface_ready(backend, spec):
+        daemon = "amneziawg-go" if spec["dialect"] == "awg2" else "wireguard-go"
+        started = backend.exec(spec["name"], ["sh", "-c", f"{daemon} {spec['iface']}"], timeout=8.0)
+        if started.returncode != 0 and not interface_ready(backend, spec) and daemon != "amneziawg-go":
+            backend.exec(spec["name"], ["sh", "-c", "amneziawg-go " + spec["iface"]], timeout=8.0)
+    if not interface_ready(backend, spec):
+        # The userspace daemon creates the interface; show fails until it exists.
+        for _ in range(20):
+            if interface_ready(backend, spec):
+                break
+            time.sleep(0.15)
+    if not interface_ready(backend, spec):
+        # Interface node can exist before the control socket answers.
+        link = backend.exec(spec["name"], ["ip", "link", "show", "dev", spec["iface"]], timeout=8.0)
+        if link.returncode != 0:
+            raise AmneziaError("Не удалось запустить интерфейс AmneziaVPN в контейнере.", 500)
+    _write_sync_file(backend, spec, conf)
+    try:
+        applied = backend.exec(
+            spec["name"],
+            [spec["bin"], "setconf", spec["iface"], SYNC_CONF_PATH],
+            timeout=20.0,
+        )
+        if applied.returncode != 0:
+            raise AmneziaError("Не удалось запустить интерфейс AmneziaVPN в контейнере.", 500)
+    finally:
+        _remove_sync_file(backend, spec["name"])
+    address = str(parsed["interface"].get("Address") or "").strip()
+    if address:
+        backend.exec(
+            spec["name"],
+            ["ip", "address", "replace", address, "dev", spec["iface"]],
+            timeout=8.0,
+        )
+    mtu = str(parsed["interface"].get("MTU") or "1420").strip() or "1420"
+    backend.exec(
+        spec["name"],
+        ["ip", "link", "set", "mtu", mtu, "up", "dev", spec["iface"]],
+        timeout=8.0,
+    )
+    if not interface_ready(backend, spec):
+        raise AmneziaError("Не удалось запустить интерфейс AmneziaVPN в контейнере.", 500)
+
+
+def apply_live_config(
+    backend: DockerBackend,
+    spec: dict,
+    *,
+    expect_peer: str = "",
+    absent_peer: str = "",
+    fail_message: str,
+) -> None:
+    conf = backend.read_file(spec["name"], spec["config"])
+    if conf is None:
+        raise AmneziaError("В контейнере нет конфигурации сервера.", 500)
+    start_interface(backend, spec, conf)
+    _write_sync_file(backend, spec, conf)
+    try:
+        sync = backend.exec(
+            spec["name"],
+            [spec["bin"], "syncconf", spec["iface"], SYNC_CONF_PATH],
+            timeout=20.0,
+        )
+        if sync.returncode != 0:
+            raise AmneziaError(fail_message, 500)
+    finally:
+        _remove_sync_file(backend, spec["name"])
+    peers = live_peer_ids(backend, spec)
+    if peers is None:
+        raise AmneziaError(fail_message, 500)
+    if expect_peer and expect_peer not in peers:
+        raise AmneziaError(fail_message, 500)
+    if absent_peer and absent_peer in peers:
+        raise AmneziaError(fail_message, 500)
+
+
+def restore_container_files(backend: DockerBackend, spec: dict, conf: str, table_raw: str | None) -> None:
+    backend.write_file(spec["name"], spec["config"], conf)
+    backend.write_file(spec["name"], CLIENTS_TABLE, table_raw if table_raw is not None else "[]\n")
+
+
 def installed_vpn_containers(backend: DockerBackend) -> list[dict]:
     found = []
     for spec in CONTAINERS:
@@ -821,17 +991,21 @@ def create_user(backend: DockerBackend, container: str, name: str, endpoint: str
     client_priv, client_pub = wg_keypair()
     address = next_client_ip(parsed["interface"].get("Address") or "10.8.1.0/24", parsed["peers"])
     new_conf = append_peer(conf, client_pub, psk, address)
+    table_raw = backend.read_file(spec["name"], CLIENTS_TABLE)
     backend.write_file(spec["name"], spec["config"], new_conf)
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     table.append({"clientId": client_pub, "userData": {"clientName": client_name, "creationDate": now}})
     backend.write_file(spec["name"], CLIENTS_TABLE, dump_clients_table(table))
-    sync = backend.exec_shell(
-        spec["name"],
-        f"{spec['bin']} syncconf {spec['iface']} <({spec['quick']} strip {spec['config']})",
-        timeout=20.0,
-    )
-    if sync.returncode != 0:
-        raise AmneziaError("Пользователь записан, но syncconf не применился.", 500)
+    try:
+        apply_live_config(
+            backend,
+            spec,
+            expect_peer=client_pub,
+            fail_message="Пользователь записан, но syncconf не применился.",
+        )
+    except Exception:
+        restore_container_files(backend, spec, conf, table_raw)
+        raise
     dns_on = backend.container_exists("amnezia-dns")
     dns1 = AMNEZIA_DNS_IP if dns_on else "1.1.1.1"
     dns2 = AMNEZIA_DNS_IP if dns_on else "1.0.0.1"
@@ -923,13 +1097,16 @@ def revoke_user(backend: DockerBackend, container: str, client_id: str) -> dict:
     if cid in peer_ids:
         new_conf = remove_peer_from_config(conf, cid)
         backend.write_file(spec["name"], spec["config"], new_conf)
-        sync = backend.exec_shell(
-            spec["name"],
-            f"{spec['bin']} syncconf {spec['iface']} <({spec['quick']} strip {spec['config']})",
-            timeout=20.0,
-        )
-        if sync.returncode != 0:
-            raise AmneziaError("Пользователь удалён из файла, но syncconf не применился.", 500)
+        try:
+            apply_live_config(
+                backend,
+                spec,
+                absent_peer=cid,
+                fail_message="Пользователь удалён из файла, но syncconf не применился.",
+            )
+        except Exception:
+            backend.write_file(spec["name"], spec["config"], conf)
+            raise
     table = parse_clients_table(backend.read_file(spec["name"], CLIENTS_TABLE))
     new_table = [row for row in table if str(row.get("clientId") or "").strip() != cid]
     if cid not in peer_ids and len(new_table) == len(table):
@@ -978,6 +1155,13 @@ AllowedIPs = 10.8.1.1/32
     removed = remove_peer_from_config(conf, "PUB1")
     assert "PUB1" not in removed
     assert "SERVERPRIVATE" in removed
+    stripped = strip_for_syncconf(conf)
+    assert "Address" not in stripped
+    assert "PrivateKey = SERVERPRIVATE" in stripped
+    assert "ListenPort = 55424" in stripped
+    assert "PublicKey = PUB1" in stripped
+    assert "Jc = 4" in stripped
+    assert "# I1 = abc" in stripped
     listed = public_user_row(parsed["peers"][0], table[0], {})
     blob = json.dumps(listed)
     assert "SERVERPRIVATE" not in blob
