@@ -6,8 +6,8 @@
     <title>AWG Split Gate — управление</title>
     <base id="baseTag" href="./" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-30" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-30" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-31" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-31" />
   </head>
   <body>
     <div class="app">
@@ -314,12 +314,10 @@
             </div>
           </div>
 
-          <div class="actions interface-actions-inline">
-            <div class="actions-left">
-              <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
-              <div class="actions-note">Проверьте параметры перед сохранением.</div>
-            </div>
+          <div class="panel-actions">
+            <div class="actions-note">Проверьте параметры перед сохранением.</div>
             <button class="btn" type="button" id="netplanOpenBtn">Правка netplan</button>
+            <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
           </div>
 
           </div>
@@ -355,16 +353,18 @@
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">неизвестно</span>
                   </div>
-                  <div class="tunnel-panel-actions">
-                    <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel1" />
-                    <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel1">Файл…</button>
-                    <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel1">Текст…</button>
-                    <button class="btn tunnel-import-btn" type="button" data-tunnel-id="tunnel1" disabled>Импорт</button>
-                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel1" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
-                    <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel1" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
-                  </div>
                   <div class="help tunnel-ping-line" data-tunnel-id="tunnel1"></div>
                   <div class="help tunnel-help" data-tunnel-id="tunnel1">Конфиг не задан.</div>
+                  <div class="panel-actions tunnel-panel-actions">
+                    <div class="panel-actions__start">
+                      <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel1" />
+                      <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel1">Файл…</button>
+                      <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel1">Текст…</button>
+                      <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel1" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
+                      <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel1" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
+                    </div>
+                    <button class="btn btn--primary tunnel-import-btn" type="button" data-tunnel-id="tunnel1" disabled>Импорт</button>
+                  </div>
                 </div>
 
                 <div class="tunnel-panel" data-tunnel-id="tunnel2">
@@ -379,16 +379,18 @@
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">неизвестно</span>
                   </div>
-                  <div class="tunnel-panel-actions">
-                    <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel2" />
-                    <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel2">Файл…</button>
-                    <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel2">Текст…</button>
-                    <button class="btn tunnel-import-btn" type="button" data-tunnel-id="tunnel2" disabled>Импорт</button>
-                    <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel2" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
-                    <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel2" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
-                  </div>
                   <div class="help tunnel-ping-line" data-tunnel-id="tunnel2"></div>
                   <div class="help tunnel-help" data-tunnel-id="tunnel2">Конфиг не задан.</div>
+                  <div class="panel-actions tunnel-panel-actions">
+                    <div class="panel-actions__start">
+                      <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel2" />
+                      <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel2">Файл…</button>
+                      <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel2">Текст…</button>
+                      <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel2" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
+                      <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel2" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
+                    </div>
+                    <button class="btn btn--primary tunnel-import-btn" type="button" data-tunnel-id="tunnel2" disabled>Импорт</button>
+                  </div>
                 </div>
               </div>
 
@@ -402,7 +404,7 @@
                   <input id="tunnelHealthInterval" type="number" min="5" step="1" value="30" placeholder="30" />
                 </div>
               </div>
-              <div class="actions interface-actions-inline">
+              <div class="panel-actions">
                 <button class="btn btn--primary" type="button" id="tunnelSettingsSaveBtn">Сохранить проверку связи</button>
               </div>
             </div>
@@ -445,9 +447,6 @@
                   <span class="dot dot--unknown"></span>
                   <span class="status-text">выберите режим georouting</span>
                 </div>
-              </div>
-              <div class="users-head-right">
-                <button class="btn btn--primary" id="geoApplyBtn" type="button" disabled>Применить</button>
               </div>
             </div>
             <fieldset id="geoRoutingFieldset" class="geo-fieldset" disabled>
@@ -505,6 +504,10 @@
                 <div class="help">Можно включить оба режима одновременно. Списки классифицирует mihomo: домен берётся из DNS-сопоставления и из сниффинга (HTTP, TLS SNI, QUIC). Ядерные туннели AmneziaWG не заменяются.</div>
               </div>
             </fieldset>
+          </div>
+
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="geoApplyBtn" type="button" disabled>Применить</button>
           </div>
 
           </div>
@@ -577,7 +580,6 @@
               </div>
               <div class="users-head-right">
                 <div class="users-meta" id="dnsLastUpdated">Списки доменов: не обновлялись</div>
-                <button class="btn btn--primary" id="dnsApplyBtn" type="button">Применить</button>
               </div>
             </div>
 
@@ -650,6 +652,10 @@
             </div>
           </div>
 
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="dnsApplyBtn" type="button">Применить</button>
+          </div>
+
           </div>
 
           <div class="admin-screen" data-screen="notify" id="screen-notify" data-gated="1">
@@ -660,10 +666,6 @@
                 <span class="dot dot--unknown"></span>
                 <span class="status-text">не загружено</span>
               </div>
-            </div>
-            <div class="users-head-right">
-              <button class="btn" id="notifyTestBtn" type="button">Тестовое уведомление</button>
-              <button class="btn btn--primary" id="notifySaveBtn" type="button">Сохранить</button>
             </div>
           </div>
 
@@ -780,6 +782,13 @@
             </div>
           </div>
 
+          <div class="panel-actions">
+            <div class="panel-actions__start">
+              <button class="btn" id="notifyTestBtn" type="button">Тестовое уведомление</button>
+            </div>
+            <button class="btn btn--primary" id="notifySaveBtn" type="button">Сохранить</button>
+          </div>
+
           </div>
 
           <div class="admin-screen" data-screen="mtproto" id="screen-mtproto" data-gated="1">
@@ -790,9 +799,6 @@
                 <span class="dot dot--unknown"></span>
                 <span class="status-text">health: неизвестно</span>
               </div>
-            </div>
-            <div class="users-head-right">
-              <button class="btn" id="mtpInstallBtn" type="button">Установить</button>
             </div>
           </div>
 
@@ -809,10 +815,12 @@
                 </div>
                 <div class="users-head-right">
                   <div class="users-meta" id="mtpUsersMeta">-- users · sessions --/-- · unassigned --</div>
-                  <button class="btn" id="mtpOpenAddUserBtn" type="button">Добавить пользователя</button>
                 </div>
               </div>
               <div class="mtp-users-list" id="mtpUsersBody"></div>
+              <div class="panel-actions">
+                <button class="btn" id="mtpOpenAddUserBtn" type="button">Добавить пользователя</button>
+              </div>
             </div>
 
             <div class="card">
@@ -877,7 +885,6 @@
               </div>
               <div class="users-head-right">
                 <div class="users-meta" id="mtpConfigPathLabel">Путь: --</div>
-                <button class="btn" id="mtpOpenConfigBtn" type="button">Правка config.toml</button>
               </div>
             </div>
             <div class="mtp-config-extras">
@@ -897,7 +904,13 @@
               </div>
               <div class="users-meta" id="mtpOutboundMeta"></div>
             </div>
+            <div class="panel-actions">
+              <button class="btn" id="mtpOpenConfigBtn" type="button">Правка config.toml</button>
+            </div>
           </div>
+          </div>
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="mtpInstallBtn" type="button">Установить</button>
           </div>
           </div>
           <div class="iface-config-gate__overlay hidden" id="ifaceConfigGateOverlay">
@@ -1012,8 +1025,8 @@
           </div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="importModalSaveBtn" type="button">Сохранить в форме</button>
           <button class="btn" id="importModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="importModalSaveBtn" type="button">Сохранить в форме</button>
         </div>
       </div>
     </div>
@@ -1036,8 +1049,8 @@
           <div class="help" id="mtpUserFormStatus"></div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button">Сохранить</button>
           <button class="btn" id="mtpUserModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button">Сохранить</button>
         </div>
       </div>
     </div>
@@ -1059,8 +1072,8 @@
           <textarea id="mtpConfigText" rows="16" placeholder="[server]&#10;..."></textarea>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="mtpConfigSaveBtn" type="button">Сохранить config.toml</button>
           <button class="btn" id="mtpConfigModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpConfigSaveBtn" type="button">Сохранить config.toml</button>
         </div>
       </div>
     </div>
@@ -1075,8 +1088,8 @@
           <textarea id="geoListText" rows="12" placeholder="по одному значению в строке"></textarea>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="geoListSaveBtn" type="button">Сохранить</button>
           <button class="btn" id="geoListCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="geoListSaveBtn" type="button">Сохранить</button>
         </div>
       </div>
     </div>
@@ -1119,8 +1132,8 @@
           <div class="help" id="netplanErrorHint"></div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="netplanSaveBtn" type="button">Сохранить и применить</button>
           <button class="btn" id="netplanModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="netplanSaveBtn" type="button">Сохранить и применить</button>
         </div>
       </div>
     </div>
@@ -1144,8 +1157,8 @@
           </div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="mtpInstallWarnContinueBtn" type="button">Продолжить установку</button>
           <button class="btn" id="mtpInstallWarnCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpInstallWarnContinueBtn" type="button">Продолжить установку</button>
         </div>
       </div>
     </div>
@@ -1162,8 +1175,8 @@
           </div>
         </div>
         <div class="modal-actions">
-          <button class="btn btn--primary" id="mtpDeleteUserConfirmOkBtn" type="button">Удалить</button>
           <button class="btn" id="mtpDeleteUserConfirmCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpDeleteUserConfirmOkBtn" type="button">Удалить</button>
         </div>
       </div>
     </div>

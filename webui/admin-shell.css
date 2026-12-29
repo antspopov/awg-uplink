@@ -471,6 +471,55 @@ select:disabled option {
   letter-spacing: -0.02em;
 }
 
+.panel-actions,
+.modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.panel-actions {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.panel-actions__start {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.panel-actions .actions-note {
+  margin-right: auto;
+}
+
+.panel-actions .btn,
+.modal-actions .btn,
+.tunnel-panel-actions .btn {
+  min-height: 40px;
+  padding: 8px 16px;
+  box-sizing: border-box;
+  font-size: 14px;
+}
+
+.tunnel-panel-actions {
+  margin: 10px 0 0;
+}
+
+.tunnel-panel-actions .btn {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+#netplanOpenBtn {
+  margin-left: 0;
+}
+
 .btn,
 .mini-btn,
 .icon-btn,
@@ -801,6 +850,18 @@ select:disabled option {
   #screen-overview .panel-head {
     flex-direction: column;
     gap: 4px;
+  }
+
+  .panel-actions,
+  .panel-actions__start,
+  .modal-actions {
+    justify-content: stretch;
+  }
+
+  .panel-actions .btn,
+  .panel-actions__start .btn,
+  .modal-actions .btn {
+    flex: 1 1 auto;
   }
 
   .content {
