@@ -394,6 +394,33 @@ select:disabled option {
   padding: 0 0 8px;
 }
 
+.overview-status-head {
+  margin-top: 18px;
+}
+
+.overview-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.overview-status-card {
+  min-height: 88px;
+}
+
+.overview-status-card .card-title {
+  margin-bottom: 8px;
+}
+
+.overview-status-card .status {
+  align-items: flex-start;
+}
+
+.overview-status-card .status-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .card-title {
   font-size: 15px;
   letter-spacing: -0.02em;
@@ -704,6 +731,10 @@ select:disabled option {
     grid-template-columns: 1fr 1fr;
   }
 
+  .overview-status-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
   .topbar {
     padding: 10px 12px;
   }
@@ -716,6 +747,15 @@ select:disabled option {
 
   .admin-nav__btn:last-child {
     grid-column: 1 / -1;
+  }
+
+  .overview-status-grid {
+    grid-template-columns: 1fr;
+  }
+
+  #screen-overview .panel-head {
+    flex-direction: column;
+    gap: 4px;
   }
 
   .content {

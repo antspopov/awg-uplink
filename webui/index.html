@@ -6,8 +6,8 @@
     <title>AWG Split Gate — управление</title>
     <base id="baseTag" href="./" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-27" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-27" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-28" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-28" />
   </head>
   <body>
     <div class="app">
@@ -90,6 +90,97 @@
               <div class="metric-title">Uptime</div>
               <div class="metric-value metric-value--sm" id="mUptime">--</div>
               <div class="metric-sub" id="mUpdatedAt">обновление: --</div>
+            </div>
+          </div>
+
+          <div class="panel-head overview-status-head">
+            <h2>Состояние шлюза</h2>
+            <div class="hint">Те же статусы, что на экранах интерфейсов, туннелей, маршрутизации, DNS, уведомлений и MTProto.</div>
+          </div>
+          <div class="overview-status-grid">
+            <div class="card overview-status-card">
+              <div class="card-title">Egress</div>
+              <div class="status" id="ovEgressStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не применено</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Ingress</div>
+              <div class="status" id="ovIngressStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не применено</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Туннель 1</div>
+              <div class="status" id="ovTunnel1Status">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">неизвестно</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Туннель 2</div>
+              <div class="status" id="ovTunnel2Status">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">неизвестно</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Failover туннелей</div>
+              <div class="status" id="ovTunnelFailoverStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">failover: —</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Маршрутизация</div>
+              <div class="status" id="ovRoutingStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не применено</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Georouting</div>
+              <div class="status" id="ovGeoStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">выберите режим georouting</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Списки IP</div>
+              <div class="status" id="ovGeoIpStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">готовые списки: 0 (не задано)</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Списки доменов</div>
+              <div class="status" id="ovGeoDomainStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">готовые списки: 0 (не задано)</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">DNS</div>
+              <div class="status" id="ovDnsStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не загружено</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">Уведомления</div>
+              <div class="status" id="ovNotifyStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не загружено</span>
+              </div>
+            </div>
+            <div class="card overview-status-card">
+              <div class="card-title">MTProto</div>
+              <div class="status" id="ovMtprotoStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">health: неизвестно</span>
+              </div>
             </div>
           </div>
 
@@ -1047,7 +1138,7 @@
     </div>
 
     <script src="./config.js"></script>
-    <script src="./app.js?v=20261229-24"></script>
+    <script src="./app.js?v=20261229-28"></script>
   </body>
 </html>
 

@@ -130,8 +130,23 @@ function setOptions(selectEl, options, preferred) {
   }
 }
 
-function setTunnelLineStatus(tunnelId, kind, text) {
-  const root = document.getElementById(`${tunnelId}Status`);
+const OVERVIEW_STATUS_MAP = {
+  egressStatus: "ovEgressStatus",
+  ingressStatus: "ovIngressStatus",
+  tunnel1Status: "ovTunnel1Status",
+  tunnel2Status: "ovTunnel2Status",
+  tunnelFailoverStatus: "ovTunnelFailoverStatus",
+  routingModeStatus: "ovRoutingStatus",
+  geoRoutingStatus: "ovGeoStatus",
+  geoIpReadyStatus: "ovGeoIpStatus",
+  geoDomainReadyStatus: "ovGeoDomainStatus",
+  dnsHealthOverallStatus: "ovDnsStatus",
+  notifyServiceStatus: "ovNotifyStatus",
+  mtprotoServiceStatus: "ovMtprotoStatus",
+};
+
+function applyStatusToRoot(rootId, kind, text) {
+  const root = document.getElementById(rootId);
   if (!root) return;
   const dot = root.querySelector(".dot");
   const statusText = root.querySelector(".status-text");
@@ -139,6 +154,16 @@ function setTunnelLineStatus(tunnelId, kind, text) {
   dot.classList.remove("dot--unknown", "dot--ok", "dot--warn", "dot--bad", "dot--muted");
   dot.classList.add(kind);
   statusText.textContent = text;
+}
+
+function mirrorOverviewStatus(sourceId, kind, text) {
+  const dest = OVERVIEW_STATUS_MAP[sourceId];
+  if (dest) applyStatusToRoot(dest, kind, text);
+}
+
+function setTunnelLineStatus(tunnelId, kind, text) {
+  applyStatusToRoot(`${tunnelId}Status`, kind, text);
+  mirrorOverviewStatus(`${tunnelId}Status`, kind, text);
 }
 
 function setTunnelPingLine(tunnelId, text, kind) {
@@ -151,25 +176,21 @@ function setTunnelPingLine(tunnelId, text, kind) {
 
 function setTunnelFailoverStatus(kind, text) {
   const root = $("tunnelFailoverStatus");
-  if (!root) return;
-  const dot = root.querySelector(".dot");
-  const statusText = $("tunnelFailoverStatusText") || root.querySelector(".status-text");
-  if (dot) {
-    dot.classList.remove("dot--unknown", "dot--ok", "dot--warn", "dot--bad", "dot--muted");
-    dot.classList.add(kind);
+  if (root) {
+    const dot = root.querySelector(".dot");
+    const statusText = $("tunnelFailoverStatusText") || root.querySelector(".status-text");
+    if (dot) {
+      dot.classList.remove("dot--unknown", "dot--ok", "dot--warn", "dot--bad", "dot--muted");
+      dot.classList.add(kind);
+    }
+    if (statusText) statusText.textContent = text;
   }
-  if (statusText) statusText.textContent = text;
+  mirrorOverviewStatus("tunnelFailoverStatus", kind, text);
 }
 
 function setStatusById(rootId, kind, text) {
-  const root = document.getElementById(rootId);
-  if (!root) return;
-  const dot = root.querySelector(".dot");
-  const statusText = root.querySelector(".status-text");
-  if (!dot || !statusText) return;
-  dot.classList.remove("dot--unknown", "dot--ok", "dot--warn", "dot--bad", "dot--muted");
-  dot.classList.add(kind);
-  statusText.textContent = text;
+  applyStatusToRoot(rootId, kind, text);
+  mirrorOverviewStatus(rootId, kind, text);
 }
 
 function setHealthRowStatus(statusId, kind, text) {
