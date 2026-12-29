@@ -303,6 +303,29 @@ select:disabled option {
   flex-wrap: wrap;
 }
 
+.cover-favicon-row .btn {
+  min-height: 40px;
+  padding: 8px 16px;
+  flex: 0 0 auto;
+}
+
+.cover-favicon-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--cream-2);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cover-favicon-preview {
   width: 32px;
   height: 32px;
@@ -792,7 +815,32 @@ select:disabled option {
 
 @media (max-width: 860px) {
   .topbar {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas:
+      "brand logout"
+      "notice notice";
+    align-items: center;
+    column-gap: 12px;
+    row-gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .topbar .brand {
+    grid-area: brand;
+    min-width: 0;
+  }
+
+  .topbar-mid {
+    grid-area: notice;
+    min-width: 0;
+  }
+
+  .topbar-right {
+    grid-area: logout;
+    margin-left: 0;
+    align-self: center;
+    justify-self: end;
   }
 
   .admin-shell {

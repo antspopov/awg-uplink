@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-34" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-34" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-36" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-36" />
   </head>
   <body>
     <div class="app">
@@ -1011,7 +1011,9 @@
                 <label for="coverFaviconFile">Favicon (PNG, ICO, SVG, JPEG или WebP)</label>
                 <div class="cover-favicon-row">
                   <img id="coverFaviconPreview" class="cover-favicon-preview" alt="Текущий favicon" />
-                  <input id="coverFaviconFile" type="file" accept=".png,.ico,.svg,.jpg,.jpeg,.webp,image/png,image/x-icon,image/svg+xml,image/jpeg,image/webp" />
+                  <input id="coverFaviconFile" class="file-input-hidden" type="file" accept=".png,.ico,.svg,.jpg,.jpeg,.webp,image/png,image/x-icon,image/svg+xml,image/jpeg,image/webp" />
+                  <button class="btn" type="button" id="coverFaviconPickBtn">Выберите файл</button>
+                  <span id="coverFaviconFileName" class="cover-favicon-name">Файл не выбран</span>
                 </div>
                 <div class="help">Если файл не выбран, остаётся текущий значок. Сброс возвращает стандартный favicon обложки.</div>
               </div>
@@ -1343,7 +1345,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-34"></script>
+    <script src="./app.js?v=20261229-36"></script>
   </body>
 </html>
 

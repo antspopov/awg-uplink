@@ -2465,6 +2465,7 @@ async function refreshCoverPanel() {
     preview.src = `${basePath()}cover-favicon?ts=${Date.now()}`;
     coverFaviconPayload = null;
     $("coverFaviconFile").value = "";
+    setCoverFaviconFileName("");
     if (res.custom_html || res.custom_favicon) {
       setStatusById("coverStatus", "dot--ok", "сохранена своя обложка");
     } else {
@@ -2475,11 +2476,20 @@ async function refreshCoverPanel() {
   }
 }
 
+function setCoverFaviconFileName(name) {
+  const el = $("coverFaviconFileName");
+  if (el) el.textContent = name || "Файл не выбран";
+}
+
 function initCoverPanel() {
+  $("coverFaviconPickBtn").addEventListener("click", () => {
+    $("coverFaviconFile").click();
+  });
   $("coverFaviconFile").addEventListener("change", async () => {
     const file = $("coverFaviconFile").files && $("coverFaviconFile").files[0];
     if (!file) {
       coverFaviconPayload = null;
+      setCoverFaviconFileName("");
       return;
     }
     try {
@@ -2489,8 +2499,10 @@ function initCoverPanel() {
         favicon_type: file.type || "",
       };
       $("coverFaviconPreview").src = dataUrl;
+      setCoverFaviconFileName(file.name || "Файл выбран");
     } catch (e) {
       coverFaviconPayload = null;
+      setCoverFaviconFileName("");
       toast(`Favicon: ${e?.message || "ошибка чтения"}`, "error", 2800);
     }
   });
