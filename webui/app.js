@@ -531,6 +531,49 @@ function openModal(overlayId) {
   overlay.setAttribute("aria-hidden", "false");
 }
 
+let deleteConfirmResolve = null;
+
+function finishDeleteConfirm(confirmed) {
+  const overlay = document.getElementById("deleteConfirmOverlay");
+  if (overlay) {
+    overlay.classList.add("hidden");
+    overlay.setAttribute("aria-hidden", "true");
+  }
+  const resolve = deleteConfirmResolve;
+  deleteConfirmResolve = null;
+  if (typeof resolve === "function") resolve(Boolean(confirmed));
+}
+
+function confirmDelete({ title, text, confirmLabel = "Удалить" }) {
+  return new Promise((resolve) => {
+    if (deleteConfirmResolve) finishDeleteConfirm(false);
+    deleteConfirmResolve = resolve;
+    $("deleteConfirmTitle").textContent = title || "Удаление";
+    $("deleteConfirmText").textContent = text || "";
+    $("deleteConfirmOkBtn").textContent = confirmLabel || "Удалить";
+    const overlay = $("deleteConfirmOverlay");
+    overlay.classList.remove("hidden");
+    overlay.setAttribute("aria-hidden", "false");
+    $("deleteConfirmCancelBtn").focus();
+  });
+}
+
+function initDeleteConfirm() {
+  $("deleteConfirmCloseBtn").addEventListener("click", () => finishDeleteConfirm(false));
+  $("deleteConfirmCancelBtn").addEventListener("click", () => finishDeleteConfirm(false));
+  $("deleteConfirmOkBtn").addEventListener("click", () => finishDeleteConfirm(true));
+  $("deleteConfirmOverlay").addEventListener("click", (ev) => {
+    if (ev.target && ev.target.id === "deleteConfirmOverlay") finishDeleteConfirm(false);
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const overlay = document.getElementById("deleteConfirmOverlay");
+    if (!overlay || overlay.classList.contains("hidden")) return;
+    ev.preventDefault();
+    finishDeleteConfirm(false);
+  });
+}
+
 function renderAmneziaState(state) {
   amneziaStateCache = state || {};
   const containers = Array.isArray(state.containers) ? state.containers : [];
@@ -805,7 +848,12 @@ function initAmneziaPanel() {
     if (revokeBtn) {
       const id = revokeBtn.getAttribute("data-amn-revoke") || "";
       const container = revokeBtn.getAttribute("data-amn-container") || "";
-      if (!window.confirm("Отозвать этого пользователя? Подключение перестанет работать.")) return;
+      const ok = await confirmDelete({
+        title: "Отзыв пользователя",
+        text: "Отозвать этого пользователя? Подключение перестанет работать.",
+        confirmLabel: "Отозвать",
+      });
+      if (!ok) return;
       try {
         await postJson("/api/amnezia/users/revoke", { container, id });
         await refreshAmneziaState();
@@ -960,7 +1008,11 @@ function initPanelAdmins() {
     if (deleteBtn) {
       if (deleteBtn.disabled) return;
       const name = deleteBtn.getAttribute("data-admin-delete") || "";
-      if (!window.confirm(`Удалить администратора ${name}?`)) return;
+      const ok = await confirmDelete({
+        title: "Удаление администратора",
+        text: `Удалить администратора ${name}?`,
+      });
+      if (!ok) return;
       try {
         const result = await postJson("/api/admins/delete", { username: name });
         if (result && result.current === "") {
@@ -1564,8 +1616,11 @@ function initDualTunnels(state) {
       const ifname =
         (panel && panel.querySelector(".tunnel-ifname") && panel.querySelector(".tunnel-ifname").textContent) ||
         tid;
-      const msg = `Удалить конфигурацию ${ifname}?\n\nФайл .conf будет удалён, туннель остановлен и отключён.`;
-      if (!window.confirm(msg)) return;
+      const ok = await confirmDelete({
+        title: "Удаление конфигурации туннеля",
+        text: `Удалить конфигурацию ${ifname}? Файл .conf будет удалён, туннель остановлен и отключён.`,
+      });
+      if (!ok) return;
       try {
         setTunnelLineStatus(tid, "dot--warn", "удаление…");
         const res = await withBusyOverlay(`Удаление ${tid}…`, async () =>
@@ -2855,9 +2910,6 @@ function initNotificationsPanel() {
 function initMtprotoPanel(state) {
   const mtInstallBtn = $("mtpInstallBtn");
   let pendingMtprotoAction = "install";
-  const mtpDeleteOverlay = $("mtpDeleteUserConfirmOverlay");
-  const mtpDeleteText = $("mtpDeleteUserConfirmText");
-  let resolveDeleteConfirm = null;
   const mtpWarnOverlay = $("mtpInstallWarnOverlay");
   const pendingToggles = (state.mtprotoPendingToggles = state.mtprotoPendingToggles || {});
   const closeMtpWarn = () => {
@@ -2873,28 +2925,6 @@ function initMtprotoPanel(state) {
   $("mtpInstallWarnCancelBtn").addEventListener("click", closeMtpWarn);
   mtpWarnOverlay.addEventListener("click", (ev) => {
     if (ev.target && ev.target.id === "mtpInstallWarnOverlay") closeMtpWarn();
-  });
-
-  const closeDeleteConfirm = (confirmed) => {
-    mtpDeleteOverlay.classList.add("hidden");
-    mtpDeleteOverlay.setAttribute("aria-hidden", "true");
-    const cb = resolveDeleteConfirm;
-    resolveDeleteConfirm = null;
-    if (typeof cb === "function") cb(Boolean(confirmed));
-  };
-  const openDeleteConfirm = (username) =>
-    new Promise((resolve) => {
-      resolveDeleteConfirm = resolve;
-      mtpDeleteText.textContent = `Вы действительно хотите удалить пользователя "${username}"? Это действие необратимо.`;
-      mtpDeleteOverlay.classList.remove("hidden");
-      mtpDeleteOverlay.setAttribute("aria-hidden", "false");
-      $("mtpDeleteUserConfirmOkBtn").focus();
-    });
-  $("mtpDeleteUserConfirmCloseBtn").addEventListener("click", () => closeDeleteConfirm(false));
-  $("mtpDeleteUserConfirmCancelBtn").addEventListener("click", () => closeDeleteConfirm(false));
-  $("mtpDeleteUserConfirmOkBtn").addEventListener("click", () => closeDeleteConfirm(true));
-  mtpDeleteOverlay.addEventListener("click", (ev) => {
-    if (ev.target && ev.target.id === "mtpDeleteUserConfirmOverlay") closeDeleteConfirm(false);
   });
 
   async function runMtprotoInstallAction(action) {
@@ -3035,7 +3065,10 @@ function initMtprotoPanel(state) {
     const copyTmeUser = t.getAttribute("data-copy-tme");
     const editUser = t.getAttribute("data-edit-user");
     if (uname) {
-      const ok = await openDeleteConfirm(uname);
+      const ok = await confirmDelete({
+        title: "Удаление пользователя MTProto",
+        text: `Вы действительно хотите удалить пользователя "${uname}"? Это действие необратимо.`,
+      });
       if (!ok) return;
       try {
         await withBusyOverlay("Удаляем пользователя MTProto…", async () => {
@@ -3905,7 +3938,7 @@ function initRoutingPanel(state) {
     const kind = state.geo.editingReadyKind || "ip";
     addReadyLink(kind);
   });
-  geoReadyModal.list.addEventListener("click", (ev) => {
+  geoReadyModal.list.addEventListener("click", async (ev) => {
     const t = ev.target;
     if (!(t instanceof HTMLElement)) return;
     const toggleUrl = t.getAttribute("data-toggle-ready");
@@ -3926,6 +3959,13 @@ function initRoutingPanel(state) {
     if (!url) return;
     const kind = state.geo.editingReadyKind || "ip";
     const target = readyEntries(kind);
+    const item = target.find((x) => String(x.url || "") === url);
+    if (!item || item.protected) return;
+    const ok = await confirmDelete({
+      title: "Удаление списка",
+      text: `Удалить список ${url}? Изменение сохранится после «Применить».`,
+    });
+    if (!ok) return;
     const idx = target.findIndex((x) => String(x.url || "") === url);
     if (idx >= 0) {
       target.splice(idx, 1);
@@ -4027,6 +4067,7 @@ async function main() {
   }
 
   applyAppVersionLabels("");
+  initDeleteConfirm();
   initAdminNav();
   applyTunnelHealthDefaults();
   initDualTunnels(state);

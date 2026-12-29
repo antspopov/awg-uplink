@@ -607,6 +607,19 @@ select:disabled option {
   border-color: #b4232c;
 }
 
+.btn--danger:hover:not([disabled]),
+.mini-btn--danger:hover:not([disabled]),
+.btn--danger:focus-visible,
+.mini-btn--danger:focus-visible {
+  color: #f4f7f6;
+  background: #9a1c24;
+  border-color: #9a1c24;
+}
+
+.delete-confirm-overlay {
+  z-index: 520;
+}
+
 .btn--ghost {
   background: var(--cream-2);
   color: var(--text);

@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-38" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-38" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-39" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-39" />
   </head>
   <body>
     <div class="app">
@@ -1310,24 +1310,6 @@
       </div>
     </div>
 
-    <div class="modal-overlay hidden" id="mtpDeleteUserConfirmOverlay" aria-hidden="true">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtpDeleteUserConfirmTitle">
-        <div class="modal-head">
-          <div class="modal-title" id="mtpDeleteUserConfirmTitle">Удаление пользователя MTProto</div>
-          <button class="icon-btn" id="mtpDeleteUserConfirmCloseBtn" type="button" aria-label="Закрыть">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="help" id="mtpDeleteUserConfirmText">
-            Вы действительно хотите удалить пользователя?
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button class="btn" id="mtpDeleteUserConfirmCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="mtpDeleteUserConfirmOkBtn" type="button">Удалить</button>
-        </div>
-      </div>
-    </div>
-
     <script src="./config.js"></script>
     <div class="modal-overlay hidden" id="panelAdminModalOverlay" aria-hidden="true">
       <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="panelAdminModalTitle">
@@ -1420,7 +1402,23 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-38"></script>
+    <div class="modal-overlay hidden delete-confirm-overlay" id="deleteConfirmOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="deleteConfirmTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="deleteConfirmTitle">Удаление</div>
+          <button class="icon-btn" id="deleteConfirmCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help" id="deleteConfirmText"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="deleteConfirmCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--danger" id="deleteConfirmOkBtn" type="button">Удалить</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./app.js?v=20261229-39"></script>
   </body>
 </html>
 
