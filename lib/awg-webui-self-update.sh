@@ -48,22 +48,22 @@ resolve_branch_commit() {
     printf '%s\n' "$sha"
     return 0
   fi
-  atom=$(curl -fsSL -A "awg-uplink-webui-update/1.0" \
-    "https://github.com/${repo}/commits/${ref}.atom" 2>/dev/null || true)
-  if [[ -n "$atom" ]]; then
-    sha=$(printf '%s' "$atom" | python3 -c '
-import re, sys
-m = re.search(r"Grit::Commit/([0-9a-fA-F]{7,40})", sys.stdin.read())
-print(m.group(1) if m else "")
-' 2>/dev/null || true)
+  if command -v git >/dev/null 2>&1; then
+    sha=$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null | awk '{print $1; exit}')
     sha=$(normalize_commit "$sha")
     if [[ -n "$sha" ]]; then
       printf '%s\n' "$sha"
       return 0
     fi
   fi
-  if command -v git >/dev/null 2>&1; then
-    sha=$(git ls-remote "https://github.com/${repo}.git" "refs/heads/${ref}" 2>/dev/null | awk '{print $1; exit}')
+  atom=$(curl -fsSL -A "awg-uplink-webui-update/1.0" \
+    "https://github.com/${repo}/commits/${ref}.atom?t=$(date +%s)" 2>/dev/null || true)
+  if [[ -n "$atom" ]]; then
+    sha=$(printf '%s' "$atom" | python3 -c '
+import re, sys
+m = re.search(r"Grit::Commit/([0-9a-fA-F]{7,40})", sys.stdin.read())
+print(m.group(1) if m else "")
+' 2>/dev/null || true)
     sha=$(normalize_commit "$sha")
     if [[ -n "$sha" ]]; then
       printf '%s\n' "$sha"

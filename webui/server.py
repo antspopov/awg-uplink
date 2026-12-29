@@ -320,7 +320,7 @@ def _fetch_branch_commit_atom(repo: str, branch: str) -> str:
     br_q = urllib.parse.quote(branch, safe="")
     try:
         text = _http_get_text(
-            f"https://github.com/{repo}/commits/{br_q}.atom",
+            f"https://github.com/{repo}/commits/{br_q}.atom?t={int(time.time())}",
             timeout=12.0,
         )
     except Exception:
@@ -363,8 +363,8 @@ def _fetch_branch_commit_api(repo: str, branch: str) -> str:
 def _fetch_branch_commit(repo: str, branch: str) -> str:
     """Resolve the branch commit. Call the commits API only when the feed and git have no SHA."""
     for getter in (
-        _fetch_branch_commit_atom,
         _fetch_branch_commit_git,
+        _fetch_branch_commit_atom,
         _fetch_branch_commit_api,
     ):
         sha = getter(repo, branch)
