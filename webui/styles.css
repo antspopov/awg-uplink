@@ -2276,6 +2276,41 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+.footer-update {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.footer-update-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: inherit;
+}
+
+.footer-update-branch select {
+  min-width: 5.5rem;
+  height: 28px;
+  padding: 0 28px 0 8px;
+  font-size: 12px;
+}
+
+.footer-update-error {
+  max-width: 1100px;
+  margin: 8px auto 0;
+  color: #b4232c;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.footer-update-error.hidden {
+  display: none;
+}
+
 #screen-amnezia .card + .card {
   margin-top: 20px;
 }

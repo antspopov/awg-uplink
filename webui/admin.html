@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-44" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-44" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-45" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-45" />
   </head>
   <body>
     <div class="app">
@@ -1097,8 +1097,18 @@
       <footer class="footer">
         <div class="footer-inner">
           <span class="footer-brand">AWG Split Gate</span>
-          <span class="footer-version" id="footerAppVersion" aria-label="Версия панели"></span>
+          <div class="footer-update">
+            <span class="footer-version" id="footerAppVersion" aria-label="Версия панели"></span>
+            <label class="footer-update-branch" for="footerUpdateBranch">
+              <span>Ветка</span>
+              <select id="footerUpdateBranch" aria-label="Ветка обновления">
+                <option value="main">main</option>
+                <option value="dev">dev</option>
+              </select>
+            </label>
+          </div>
         </div>
+        <p class="footer-update-error hidden" id="footerUpdateError" role="alert"></p>
       </footer>
     </div>
 
@@ -1497,7 +1507,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-44"></script>
+    <script src="./app.js?v=20261229-45"></script>
   </body>
 </html>
 

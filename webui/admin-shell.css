@@ -818,8 +818,13 @@ select:disabled option {
 }
 
 .footer-brand,
-.footer-version {
+.footer-version,
+.footer-update-branch {
   color: var(--muted);
+}
+
+.footer-update-error {
+  color: var(--danger);
 }
 
 #netplanErrorHint {

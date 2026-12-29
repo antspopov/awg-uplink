@@ -255,6 +255,36 @@ def _http_get_json(url: str, timeout: float = 10.0):
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
+def _github_branch_exists(repo: str, branch: str) -> bool:
+    """True when GitHub has this branch. Cached with the update-check TTL."""
+    repo = (repo or "").strip()
+    branch = (branch or "").strip()
+    if not repo or not branch:
+        return False
+    key = f"{repo.lower()}:{branch.lower()}"
+    now = time.monotonic()
+    with _UPDATE_CHECK_LOCK:
+        ent = _UPDATE_BRANCH_EXISTS_CACHE.get(key)
+        if isinstance(ent, tuple) and len(ent) == 2:
+            ts, exists = ent
+            if now - ts < _UPDATE_CHECK_TTL_SEC:
+                return bool(exists)
+    exists = False
+    br_q = urllib.parse.quote(branch, safe="")
+    try:
+        data = _http_get_json(f"https://api.github.com/repos/{repo}/branches/{br_q}", timeout=10.0)
+        exists = isinstance(data, dict) and bool(data.get("name") or data.get("commit"))
+    except Exception:
+        try:
+            text = _http_get_text(f"https://raw.githubusercontent.com/{repo}/{branch}/VERSION", timeout=8.0)
+            exists = bool(text.strip())
+        except Exception:
+            exists = False
+    with _UPDATE_CHECK_LOCK:
+        _UPDATE_BRANCH_EXISTS_CACHE[key] = (now, exists)
+    return exists
+
+
 def _parse_changelog_section(text: str, version: str) -> str:
     ver = str(version or "").strip()
     if not ver or not text:
@@ -425,6 +455,9 @@ _ASYNC_OPS: dict[str, dict] = {}
 _UPDATE_CHECK_LOCK = threading.Lock()
 _UPDATE_CHECK_CACHE: dict[str, tuple[float, dict]] = {}
 _UPDATE_CHECK_TTL_SEC = 120.0
+_UPDATE_BRANCH_EXISTS_CACHE: dict[str, tuple[float, bool]] = {}
+_UPDATE_SETTINGS_LOCK = threading.Lock()
+_UPDATE_CHANNEL_CHOICES = ("main", "dev")
 
 
 def _sanitize_tunnel_config(cfg_text: str) -> str:
@@ -3814,12 +3847,89 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _app_root_dir(self) -> Path:
         return Path(__file__).resolve().parent.parent
 
+    def _webui_update_json(self) -> str:
+        return str(Path(self._webui_cfg_dir()) / "update.json")
+
+    def _load_update_settings(self) -> dict:
+        raw = _read_text(self._webui_update_json(), "").strip()
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_update_settings(self, data: dict) -> None:
+        _mkdir(self._webui_cfg_dir())
+        payload = dict(data) if isinstance(data, dict) else {}
+        _write_text(self._webui_update_json(), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+    def _update_channel_from_env(self) -> str:
+        br = (os.environ.get("AWG_UI_UPDATE_BRANCH") or "main").strip().lower() or "main"
+        if br in ("dev", "develop"):
+            return "dev"
+        return "main"
+
+    def _saved_update_channel(self) -> str:
+        data = self._load_update_settings()
+        ch = str(data.get("channel") or "").strip().lower()
+        if ch in _UPDATE_CHANNEL_CHOICES:
+            return ch
+        return self._update_channel_from_env()
+
+    def _resolve_update_git_branch(self, repo: str, channel: str) -> str:
+        if channel != "dev":
+            return "main"
+        # Until a `dev` branch exists, the development line is `develop`.
+        if _github_branch_exists(repo, "dev"):
+            return "dev"
+        return "develop"
+
     def _update_repo_and_branch(self) -> tuple[str, str]:
         repo = (os.environ.get("AWG_UI_UPDATE_REPO") or "antspopov/awg-uplink").strip()
         if "/" not in repo:
             repo = "antspopov/awg-uplink"
-        br = (os.environ.get("AWG_UI_UPDATE_BRANCH") or "main").strip() or "main"
-        return repo, br
+        channel = self._saved_update_channel()
+        return repo, self._resolve_update_git_branch(repo, channel)
+
+    def _update_last_error(self) -> str:
+        data = self._load_update_settings()
+        return str(data.get("last_error") or "").strip()
+
+    def _set_update_last_error(self, error: str) -> None:
+        with _UPDATE_SETTINGS_LOCK:
+            data = self._load_update_settings()
+            data["channel"] = self._saved_update_channel()
+            err = str(error or "").strip()
+            if err:
+                data["last_error"] = err[-8000:]
+                data["last_error_at"] = int(time.time())
+            else:
+                data.pop("last_error", None)
+                data.pop("last_error_at", None)
+            self._save_update_settings(data)
+
+    def _api_update_save_branch(self, body: dict):
+        channel = str((body or {}).get("branch") or "").strip().lower()
+        if channel not in _UPDATE_CHANNEL_CHOICES:
+            return self._send_text(400, "branch must be main or dev")
+        with _UPDATE_SETTINGS_LOCK:
+            data = self._load_update_settings()
+            data["channel"] = channel
+            self._save_update_settings(data)
+        with _UPDATE_CHECK_LOCK:
+            _UPDATE_CHECK_CACHE.clear()
+        repo, git_branch = self._update_repo_and_branch()
+        return self._send_json(
+            200,
+            {
+                "ok": True,
+                "update_channel": channel,
+                "update_branch": git_branch,
+                "update_repo": repo,
+            },
+        )
 
     def _update_checks_enabled(self) -> bool:
         return _env_bool("AWG_UI_UPDATE_CHECK", True)
@@ -3879,14 +3989,18 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
     def _compute_update_info_uncached(self) -> dict:
         repo, branch = self._update_repo_and_branch()
+        channel = self._saved_update_channel()
         out: dict = {
             "update_check_enabled": self._update_checks_enabled(),
             "update_repo": repo,
+            "update_channel": channel,
             "update_branch": branch,
+            "update_branch_choices": list(_UPDATE_CHANNEL_CHOICES),
             "update_current_version": self._read_local_version(),
             "update_latest_version": "",
             "update_available": False,
             "update_check_error": "",
+            "update_last_error": self._update_last_error(),
             "update_can_apply": os.geteuid() == 0 and Path("/usr/local/sbin/awg-webui-self-update.sh").is_file(),
             "update_apply_blocked_reason": "",
         }
@@ -3901,7 +4015,9 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             remote = _fetch_remote_version(repo, branch)
             out["update_latest_version"] = remote
             cur = out["update_current_version"]
-            if remote and _semver_gt(remote, cur):
+            if not remote:
+                out["update_check_error"] = f"Не удалось прочитать VERSION ветки {branch}."
+            elif _semver_gt(remote, cur):
                 out["update_available"] = True
                 try:
                     notes = self._fetch_update_release_notes(repo, branch, cur, remote)
@@ -3958,9 +4074,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             env=env,
         )
         if p.returncode != 0:
-            tail = ((p.stderr or "") + "\n" + (p.stdout or "")).strip()
-            tail = tail[-8000:]
-            raise RuntimeError(tail or f"self-update exit {p.returncode}")
+            captured = ((p.stderr or "") + "\n" + (p.stdout or "")).strip()
+            log_path = os.environ.get("AWG_WEBUI_UPDATE_LOG") or "/var/lib/awg-uplink-webui/self-update.log"
+            log_tail = _read_text(log_path, "").strip()[-8000:]
+            tail = captured or log_tail
+            err = (tail or f"self-update exit {p.returncode}")[-8000:]
+            self._set_update_last_error(err)
+            raise RuntimeError(err)
+        self._set_update_last_error("")
         with _UPDATE_CHECK_LOCK:
             _UPDATE_CHECK_CACHE.clear()
         nv = self._read_local_version()
@@ -5600,6 +5721,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 200,
                 {"ok": True, "service_action": "restart", "restart_deferred": True},
             )
+
+        if sp == "/api/update/branch":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_update_save_branch(self._read_json_body())
 
         if sp == "/api/update/start":
             if self._auth_enabled and not self._session_user():

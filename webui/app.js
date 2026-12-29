@@ -70,6 +70,52 @@ function applyAppVersionLabels(metricsVersion) {
   if (foot) foot.textContent = label;
 }
 
+let __updateBranchDirty = false;
+let __updateBranchSaving = false;
+
+function normalizeUpdateChannel(channel) {
+  const v = String(channel || "").trim().toLowerCase();
+  return v === "dev" || v === "develop" ? "dev" : "main";
+}
+
+function applyUpdateBranchChoice(channel) {
+  const sel = document.getElementById("footerUpdateBranch");
+  if (!sel || __updateBranchDirty || __updateBranchSaving) return;
+  const next = normalizeUpdateChannel(channel);
+  if (sel.value !== next) sel.value = next;
+}
+
+function showFooterUpdateError(text) {
+  const el = document.getElementById("footerUpdateError");
+  if (!el) return;
+  const msg = String(text || "").trim();
+  el.textContent = msg;
+  el.classList.toggle("hidden", !msg);
+}
+
+function initUpdateBranchChoice() {
+  const sel = document.getElementById("footerUpdateBranch");
+  if (!sel) return;
+  sel.addEventListener("change", async () => {
+    const next = normalizeUpdateChannel(sel.value);
+    sel.value = next;
+    __updateBranchDirty = true;
+    __updateBranchSaving = true;
+    try {
+      await postJson("/api/update/branch", { branch: next });
+      toast("Ветка обновления сохранена.", "ok");
+      if (window.__awgState) await refreshSystemMetrics(window.__awgState);
+    } catch (e) {
+      const msg = String((e && e.message) || e || "не удалось сохранить ветку");
+      toast(msg, "err", 7000);
+      showFooterUpdateError(msg);
+    } finally {
+      __updateBranchSaving = false;
+      __updateBranchDirty = false;
+    }
+  });
+}
+
 /** Session expired or server restarted in-memory sessions — send user to login. */
 function redirectToWebUiLogin() {
   try {
@@ -490,6 +536,7 @@ function initWebUiUpdateBanner() {
       }, 6500);
     } catch (e) {
       const msg = String((e && e.message) || e || "ошибка");
+      showFooterUpdateError(msg);
       if (/fetch|network|failed/i.test(msg)) {
         toast("Соединение прервалось — если обновление уже шло, подождите и обновите страницу (F5).", "warn", 7000);
       } else {
@@ -2217,13 +2264,17 @@ async function refreshSystemMetrics(state) {
       latest: latV,
       repo: m.update_repo,
       branch: m.update_branch,
+      channel: m.update_channel,
       canApply: Boolean(m.update_can_apply),
       blocked: m.update_apply_blocked_reason || "",
       checkError: m.update_check_error || "",
+      lastError: m.update_last_error || "",
       changelog: m.update_changelog || "",
       commits: Array.isArray(m.update_commits) ? m.update_commits : [],
     };
     applyAppVersionLabels(m.update_current_version);
+    applyUpdateBranchChoice(m.update_channel || m.update_branch);
+    showFooterUpdateError(m.update_last_error || m.update_check_error || "");
 
     const fwToggle = document.getElementById("ifaceFwEnabled");
     if (
@@ -4309,6 +4360,7 @@ async function main() {
   }
 
   applyAppVersionLabels("");
+  initUpdateBranchChoice();
   initDeleteConfirm();
   initAdminNav();
   applyTunnelHealthDefaults();
