@@ -395,55 +395,75 @@ select:disabled option {
 }
 
 .overview-status-head {
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
 .overview-status-sections {
   display: grid;
-  gap: 18px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.overview-status-section {
+  min-width: 0;
+  padding: 8px 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--cream);
 }
 
 .overview-status-section h3 {
-  margin: 0 0 8px;
-  color: var(--text);
-  font-size: 15px;
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 680;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
-.overview-status-grid {
+.overview-status-list {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
 }
 
-.overview-status-grid--2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.overview-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 0;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
 }
 
-.overview-status-grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.overview-status-row:first-child {
+  border-top: 0;
 }
 
-.overview-status-grid--4 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.overview-status-name {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
 }
 
-.overview-status-card {
-  min-height: 88px;
+.overview-status-row .status {
+  min-width: 0;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 12px;
 }
 
-.overview-status-card .card-title {
-  margin-bottom: 8px;
-}
-
-.overview-status-card .status {
-  align-items: flex-start;
-}
-
-.overview-status-card .status-text {
+.overview-status-row .status-text {
+  text-align: right;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.overview-status-row .dot {
+  width: 7px;
+  height: 7px;
+  box-shadow: none;
 }
 
 .card-title {
@@ -756,10 +776,7 @@ select:disabled option {
     grid-template-columns: 1fr 1fr;
   }
 
-  .overview-status-grid,
-  .overview-status-grid--2,
-  .overview-status-grid--3,
-  .overview-status-grid--4 {
+  .overview-status-sections {
     grid-template-columns: 1fr 1fr;
   }
 
@@ -777,10 +794,7 @@ select:disabled option {
     grid-column: 1 / -1;
   }
 
-  .overview-status-grid,
-  .overview-status-grid--2,
-  .overview-status-grid--3,
-  .overview-status-grid--4 {
+  .overview-status-sections {
     grid-template-columns: 1fr;
   }
 

@@ -6,8 +6,8 @@
     <title>AWG Split Gate — управление</title>
     <base id="baseTag" href="./" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-29" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-29" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-30" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-30" />
   </head>
   <body>
     <div class="app">
@@ -100,16 +100,16 @@
           <div class="overview-status-sections">
             <section class="overview-status-section" aria-labelledby="ovSectionNetwork">
               <h3 id="ovSectionNetwork">Сеть</h3>
-              <div class="overview-status-grid overview-status-grid--2">
-                <div class="card overview-status-card">
-                  <div class="card-title">Egress</div>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Egress</div>
                   <div class="status" id="ovEgressStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не применено</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Ingress</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Ingress</div>
                   <div class="status" id="ovIngressStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не применено</span>
@@ -119,23 +119,23 @@
             </section>
             <section class="overview-status-section" aria-labelledby="ovSectionTunnels">
               <h3 id="ovSectionTunnels">Туннели</h3>
-              <div class="overview-status-grid overview-status-grid--3">
-                <div class="card overview-status-card">
-                  <div class="card-title">Туннель 1</div>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Туннель 1</div>
                   <div class="status" id="ovTunnel1Status">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">неизвестно</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Туннель 2</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Туннель 2</div>
                   <div class="status" id="ovTunnel2Status">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">неизвестно</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Failover туннелей</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Failover</div>
                   <div class="status" id="ovTunnelFailoverStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">failover: —</span>
@@ -145,30 +145,30 @@
             </section>
             <section class="overview-status-section" aria-labelledby="ovSectionRouting">
               <h3 id="ovSectionRouting">Маршрутизация</h3>
-              <div class="overview-status-grid overview-status-grid--4">
-                <div class="card overview-status-card">
-                  <div class="card-title">Маршрут</div>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Маршрут</div>
                   <div class="status" id="ovRoutingStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не применено</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Georouting</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Georouting</div>
                   <div class="status" id="ovGeoStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">выберите режим georouting</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Списки IP</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Списки IP</div>
                   <div class="status" id="ovGeoIpStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">готовые списки: 0 (не задано)</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Списки доменов</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Списки доменов</div>
                   <div class="status" id="ovGeoDomainStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">готовые списки: 0 (не задано)</span>
@@ -178,23 +178,23 @@
             </section>
             <section class="overview-status-section" aria-labelledby="ovSectionServices">
               <h3 id="ovSectionServices">Сервисы</h3>
-              <div class="overview-status-grid overview-status-grid--3">
-                <div class="card overview-status-card">
-                  <div class="card-title">DNS</div>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">DNS</div>
                   <div class="status" id="ovDnsStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не загружено</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">Уведомления</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Уведомления</div>
                   <div class="status" id="ovNotifyStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">не загружено</span>
                   </div>
                 </div>
-                <div class="card overview-status-card">
-                  <div class="card-title">MTProto</div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">MTProto</div>
                   <div class="status" id="ovMtprotoStatus">
                     <span class="dot dot--unknown"></span>
                     <span class="status-text">health: неизвестно</span>
