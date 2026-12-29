@@ -1314,7 +1314,7 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
-const ADMIN_SCREENS = ["overview", "interfaces", "tunnels", "routing", "dns", "notify", "mtproto"];
+const ADMIN_SCREENS = ["overview", "interfaces", "tunnels", "routing", "dns", "notify", "mtproto", "cover"];
 let requestedAdminScreen = "";
 
 function currentAdminScreen() {
@@ -2208,6 +2208,95 @@ async function renderNotifyQr(deeplink) {
     if (err) err.classList.remove("hidden");
     console.warn("notify QR render failed", e);
   }
+}
+
+let coverFaviconPayload = null;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function refreshCoverPanel() {
+  try {
+    const res = await fetchJson("/api/cover");
+    if (!res) return;
+    $("coverTitle").value = res.title || "";
+    $("coverHtml").value = res.html || "";
+    const preview = $("coverFaviconPreview");
+    preview.src = `${basePath()}cover-favicon?ts=${Date.now()}`;
+    coverFaviconPayload = null;
+    $("coverFaviconFile").value = "";
+    if (res.custom_html || res.custom_favicon) {
+      setStatusById("coverStatus", "dot--ok", "сохранена своя обложка");
+    } else {
+      setStatusById("coverStatus", "dot--muted", "стандартная обложка");
+    }
+  } catch (e) {
+    setStatusById("coverStatus", "dot--bad", "ошибка загрузки");
+  }
+}
+
+function initCoverPanel() {
+  $("coverFaviconFile").addEventListener("change", async () => {
+    const file = $("coverFaviconFile").files && $("coverFaviconFile").files[0];
+    if (!file) {
+      coverFaviconPayload = null;
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      coverFaviconPayload = {
+        favicon_base64: dataUrl,
+        favicon_type: file.type || "",
+      };
+      $("coverFaviconPreview").src = dataUrl;
+    } catch (e) {
+      coverFaviconPayload = null;
+      toast(`Favicon: ${e?.message || "ошибка чтения"}`, "error", 2800);
+    }
+  });
+
+  $("coverPreviewBtn").addEventListener("click", () => {
+    window.open(`${basePath()}index.html`, "_blank", "noopener");
+  });
+
+  $("coverResetBtn").addEventListener("click", async () => {
+    const btn = $("coverResetBtn");
+    try {
+      btn.disabled = true;
+      await postJson("/api/cover/reset", {});
+      await refreshCoverPanel();
+      toast("Обложка сброшена к стандартной.", "ok", 2400);
+    } catch (e) {
+      toast(`Ошибка сброса: ${e?.message || "unknown"}`, "error", 3200);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $("coverSaveBtn").addEventListener("click", async () => {
+    const btn = $("coverSaveBtn");
+    try {
+      btn.disabled = true;
+      const payload = {
+        title: $("coverTitle").value.trim(),
+        html: $("coverHtml").value,
+      };
+      if (coverFaviconPayload) Object.assign(payload, coverFaviconPayload);
+      await postJson("/api/cover/save", payload);
+      await refreshCoverPanel();
+      toast("Обложка сохранена.", "ok", 2400);
+    } catch (e) {
+      toast(`Ошибка сохранения: ${e?.message || "unknown"}`, "error", 3200);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 }
 
 function initNotificationsPanel() {
@@ -3374,7 +3463,7 @@ function initRoutingPanel(state) {
 
 async function logout() {
   await fetch(`${basePath()}api/auth/logout`, { method: "POST", credentials: "include" }).catch(() => {});
-  window.location.href = `${basePath()}login.html`;
+  window.location.href = `${basePath()}`;
 }
 
 async function main() {
@@ -3436,6 +3525,7 @@ async function main() {
   initMtprotoPanel(state);
   initDnsPanel();
   initNotificationsPanel();
+  initCoverPanel();
   initInterfaceSave();
   initNetplanEditor();
   setInterfaceConfigGateLocked(true);
@@ -3449,6 +3539,7 @@ async function main() {
   await refreshMtprotoState(state);
   await refreshDnsPanel();
   await refreshNotificationsPanel();
+  await refreshCoverPanel();
   setInterval(() => refreshTunnelsState(state), 5000);
   setInterval(() => refreshSystemMetrics(state), 2000);
   setInterval(() => refreshMtprotoState(state), 5000);

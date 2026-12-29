@@ -3,6 +3,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -1393,6 +1394,99 @@ def _amnezia_stack_probe_cached(probe_fn) -> bool:
     return v
 
 
+_COVER_HTML_MAX = 2 * 1024 * 1024
+_COVER_FAVICON_MAX = 256 * 1024
+_COVER_TITLE_MAX = 120
+_COVER_DEFAULT_TITLE = "Документы — BFS Lab"
+_COVER_DEFAULT_FAVICON_TYPE = "image/svg+xml"
+_COVER_TITLE_RE = re.compile(r"<title\b[^>]*>.*?</title>", re.I | re.S)
+_COVER_ICON_RE = re.compile(
+    r"<link\b[^>]*\brel\s*=\s*['\"][^'\"]*icon[^'\"]*['\"][^>]*>",
+    re.I,
+)
+_COVER_HEAD_RE = re.compile(r"<head\b[^>]*>", re.I)
+_COVER_BODY_CLOSE_RE = re.compile(r"</body\s*>", re.I)
+_COVER_HTML_TAG_RE = re.compile(r"<html\b", re.I)
+_COVER_PUBLIC_PATHS = {
+    "/",
+    "/index.html",
+    "/favicon.ico",
+    "/cover-favicon",
+    "/cover-favicon.svg",
+    "/login.html",
+    "/login.js",
+    "/styles.css",
+    "/admin-shell.css",
+    "/config.js",
+    "/admin-favicon.svg",
+}
+
+
+def _webui_dir() -> Path:
+    return Path(__file__).resolve().parent
+
+
+def _cover_default_html_path() -> Path:
+    return _webui_dir() / "index.html"
+
+
+def _cover_default_favicon_path() -> Path:
+    return _webui_dir() / "cover-favicon.svg"
+
+
+def _admin_favicon_path() -> Path:
+    return _webui_dir() / "admin-favicon.svg"
+
+
+def _inject_cover_html(raw: str, *, title: str, favicon_href: str, login_href: str) -> str:
+    """Serve cover HTML with tab title, favicon, and a Login button that does not depend on the pasted page."""
+    doc = raw if isinstance(raw, str) else ""
+    if not _COVER_HTML_TAG_RE.search(doc):
+        doc = (
+            "<!doctype html><html lang=\"ru\"><head>"
+            "<meta charset=\"utf-8\" />"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />"
+            "<title></title></head><body>"
+            f"{doc}</body></html>"
+        )
+
+    safe_title = html_lib.escape((title or "").strip() or _COVER_DEFAULT_TITLE, quote=False)
+    title_tag = f"<title>{safe_title}</title>"
+    if _COVER_TITLE_RE.search(doc):
+        doc = _COVER_TITLE_RE.sub(title_tag, doc, count=1)
+    elif _COVER_HEAD_RE.search(doc):
+        doc = _COVER_HEAD_RE.sub(lambda m: m.group(0) + title_tag, doc, count=1)
+    else:
+        doc = title_tag + doc
+
+    doc = _COVER_ICON_RE.sub("", doc)
+    safe_icon = html_lib.escape(favicon_href, quote=True)
+    icon_tag = (
+        f'<link rel="icon" href="{safe_icon}" />'
+        f'<link rel="shortcut icon" href="{safe_icon}" />'
+    )
+    if _COVER_HEAD_RE.search(doc):
+        doc = _COVER_HEAD_RE.sub(lambda m: m.group(0) + icon_tag, doc, count=1)
+    else:
+        doc = icon_tag + doc
+
+    safe_login = html_lib.escape(login_href, quote=True)
+    login_btn = (
+        f'<a id="cover-login-btn" href="{safe_login}" '
+        'style="position:fixed;top:14px;right:16px;z-index:2147483647;'
+        "display:inline-flex;align-items:center;justify-content:center;"
+        "min-width:88px;height:36px;padding:0 16px;border-radius:8px;"
+        "background:#1e4d78;color:#fff;font:600 14px/1 Arial,Helvetica,sans-serif;"
+        'text-decoration:none;box-shadow:0 8px 18px rgba(16,32,51,.24);">'
+        "Login</a>"
+    )
+    if _COVER_BODY_CLOSE_RE.search(doc):
+        doc = _COVER_BODY_CLOSE_RE.sub(login_btn + "</body>", doc, count=1)
+    else:
+        doc += login_btn
+    return doc
+
+
 class WebUIHandler(SimpleHTTPRequestHandler):
     server_version = "AWG-Split-Gate-webui/0.2"
 
@@ -1463,13 +1557,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _require_session(self) -> bool:
         if not self._auth_enabled:
             return True
-        # allow login assets + auth endpoints without session
+        # allow cover site, login assets + auth endpoints without session
         p = self.path.split("?", 1)[0]
         sp = self._strip_base(p)
         if sp is None:
             return False
         if (
-            sp in ("/login.html", "/login.js", "/styles.css", "/admin-shell.css", "/config.js")
+            sp in _COVER_PUBLIC_PATHS
             or sp.startswith("/login")
             or sp.startswith("/api/auth/")
         ):
@@ -1663,6 +1757,217 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
     def _webui_cfg_dir(self) -> str:
         return os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui")
+
+    def _cover_store_dir(self) -> Path:
+        return Path(self._webui_cfg_dir()) / "cover"
+
+    def _cover_meta_path(self) -> Path:
+        return self._cover_store_dir() / "cover.json"
+
+    def _cover_custom_html_path(self) -> Path:
+        return self._cover_store_dir() / "index.html"
+
+    def _load_cover_meta(self) -> dict:
+        meta = {"title": _COVER_DEFAULT_TITLE, "favicon_name": "", "favicon_type": ""}
+        p = self._cover_meta_path()
+        if not p.is_file():
+            return meta
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return meta
+        if not isinstance(raw, dict):
+            return meta
+        title = str(raw.get("title") or "").strip()
+        if title:
+            meta["title"] = title[:_COVER_TITLE_MAX]
+        name = str(raw.get("favicon_name") or "").strip()
+        ftype = str(raw.get("favicon_type") or "").strip()
+        if name and "/" not in name and "\\" not in name and name not in (".", ".."):
+            meta["favicon_name"] = name
+            meta["favicon_type"] = ftype
+        return meta
+
+    def _save_cover_meta(self, meta: dict) -> None:
+        d = self._cover_store_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "title": str(meta.get("title") or _COVER_DEFAULT_TITLE).strip()[:_COVER_TITLE_MAX]
+            or _COVER_DEFAULT_TITLE,
+            "favicon_name": str(meta.get("favicon_name") or ""),
+            "favicon_type": str(meta.get("favicon_type") or ""),
+        }
+        tmp = self._cover_meta_path().with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self._cover_meta_path())
+
+    def _load_cover_html(self) -> str:
+        custom = self._cover_custom_html_path()
+        if custom.is_file():
+            return custom.read_text(encoding="utf-8")
+        return _cover_default_html_path().read_text(encoding="utf-8")
+
+    def _cover_favicon_bytes(self) -> tuple[bytes, str]:
+        meta = self._load_cover_meta()
+        name = meta.get("favicon_name") or ""
+        if name:
+            p = self._cover_store_dir() / name
+            if p.is_file():
+                ctype = meta.get("favicon_type") or "application/octet-stream"
+                return p.read_bytes(), ctype
+        default = _cover_default_favicon_path()
+        return default.read_bytes(), _COVER_DEFAULT_FAVICON_TYPE
+
+    def _send_bytes(self, code: int, data: bytes, content_type: str, cache: str = "no-store"):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        if getattr(self, "_head_only", False):
+            return
+        self.wfile.write(data)
+
+    def _serve_cover_page(self):
+        html = _inject_cover_html(
+            self._load_cover_html(),
+            title=self._load_cover_meta().get("title") or _COVER_DEFAULT_TITLE,
+            favicon_href="./cover-favicon",
+            login_href="./login.html",
+        )
+        self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
+
+    def _serve_cover_favicon(self):
+        data, ctype = self._cover_favicon_bytes()
+        self._send_bytes(200, data, ctype, cache="no-cache")
+
+    def _serve_admin_favicon(self):
+        p = _admin_favicon_path()
+        self._send_bytes(200, p.read_bytes(), "image/svg+xml", cache="no-cache")
+
+    def _serve_root_favicon(self):
+        if self._auth_enabled and not self._session_user():
+            return self._serve_cover_favicon()
+        return self._serve_admin_favicon()
+
+    def _api_cover_get(self):
+        meta = self._load_cover_meta()
+        custom = self._cover_custom_html_path().is_file()
+        return self._send_json(
+            200,
+            {
+                "title": meta.get("title") or _COVER_DEFAULT_TITLE,
+                "html": self._load_cover_html(),
+                "custom_html": custom,
+                "custom_favicon": bool(meta.get("favicon_name")),
+                "favicon_url": "cover-favicon",
+                "default_title": _COVER_DEFAULT_TITLE,
+            },
+        )
+
+    def _decode_favicon_payload(self, body: dict) -> tuple[bytes, str, str] | None:
+        raw_b64 = str(body.get("favicon_base64") or "").strip()
+        if not raw_b64:
+            return None
+        if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        try:
+            data = base64.b64decode(raw_b64, validate=False)
+        except Exception as e:
+            raise ValueError("Некорректный favicon") from e
+        if not data:
+            raise ValueError("Пустой favicon")
+        if len(data) > _COVER_FAVICON_MAX:
+            raise ValueError("Favicon слишком большой")
+        ctype = str(body.get("favicon_type") or "").strip().lower()
+        name = "favicon.bin"
+        if data.startswith(b"\x89PNG"):
+            ctype, name = "image/png", "favicon.png"
+        elif data.startswith(b"\x00\x00\x01\x00") or data.startswith(b"\x00\x00\x02\x00"):
+            ctype, name = "image/x-icon", "favicon.ico"
+        elif data.lstrip().startswith(b"<svg") or data.lstrip().startswith(b"<?xml"):
+            ctype, name = "image/svg+xml", "favicon.svg"
+        elif data[:3] == b"\xff\xd8\xff":
+            ctype, name = "image/jpeg", "favicon.jpg"
+        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            ctype, name = "image/webp", "favicon.webp"
+        elif ctype in ("image/png", "image/x-icon", "image/vnd.microsoft.icon", "image/svg+xml", "image/jpeg", "image/webp"):
+            ext = {
+                "image/png": "png",
+                "image/x-icon": "ico",
+                "image/vnd.microsoft.icon": "ico",
+                "image/svg+xml": "svg",
+                "image/jpeg": "jpg",
+                "image/webp": "webp",
+            }[ctype]
+            name = f"favicon.{ext}"
+        else:
+            raise ValueError("Поддерживаются PNG, ICO, SVG, JPEG и WebP")
+        return data, name, ctype
+
+    def _api_cover_save(self, body: dict):
+        title = str(body.get("title") or "").strip()
+        if not title:
+            return self._send_text(400, "Укажите заголовок вкладки")
+        if len(title) > _COVER_TITLE_MAX:
+            return self._send_text(400, "Заголовок слишком длинный")
+        html = body.get("html")
+        if not isinstance(html, str) or not html.strip():
+            return self._send_text(400, "Вставьте HTML обложки")
+        encoded = html.encode("utf-8")
+        if len(encoded) > _COVER_HTML_MAX:
+            return self._send_text(400, "HTML слишком большой")
+
+        store = self._cover_store_dir()
+        store.mkdir(parents=True, exist_ok=True)
+        html_path = self._cover_custom_html_path()
+        tmp_html = html_path.with_suffix(".html.tmp")
+        tmp_html.write_text(html, encoding="utf-8")
+        os.replace(tmp_html, html_path)
+
+        meta = self._load_cover_meta()
+        meta["title"] = title
+        if body.get("clear_favicon"):
+            old = meta.get("favicon_name") or ""
+            if old:
+                try:
+                    (store / old).unlink()
+                except OSError:
+                    pass
+            meta["favicon_name"] = ""
+            meta["favicon_type"] = ""
+        else:
+            try:
+                decoded = self._decode_favicon_payload(body)
+            except ValueError as e:
+                return self._send_text(400, str(e))
+            if decoded:
+                data, name, ctype = decoded
+                old = meta.get("favicon_name") or ""
+                if old and old != name:
+                    try:
+                        (store / old).unlink()
+                    except OSError:
+                        pass
+                fav_path = store / name
+                tmp_fav = fav_path.with_suffix(fav_path.suffix + ".tmp")
+                tmp_fav.write_bytes(data)
+                os.replace(tmp_fav, fav_path)
+                meta["favicon_name"] = name
+                meta["favicon_type"] = ctype
+        self._save_cover_meta(meta)
+        return self._send_json(200, {"ok": True})
+
+    def _api_cover_reset(self):
+        store = self._cover_store_dir()
+        if store.is_dir():
+            for child in store.iterdir():
+                try:
+                    if child.is_file():
+                        child.unlink()
+                except OSError:
+                    pass
+        return self._send_json(200, {"ok": True})
 
     def _webui_iface_json(self) -> str:
         return str(Path(self._webui_cfg_dir()) / "interfaces.json")
@@ -4306,11 +4611,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
         if self._auth_enabled and not self._require_session():
             # API clients use fetch() + JSON: 302 to login returns HTML and breaks res.json().
-            # Return 401 for /api/* (except /api/auth/*); keep 302 for full-page navigation.
+            # Return 401 for /api/* (except /api/auth/*). Page requests go to the cover site.
             if not (sp.startswith("/api/") and not sp.startswith("/api/auth/")):
-                next_path = sp if sp.startswith("/") else self._base_path
                 self.send_response(302)
-                self.send_header("Location", f"{self._base_path}login.html?next={next_path}")
+                self.send_header("Location", self._base_path)
                 self.end_headers()
                 return
 
@@ -4420,6 +4724,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(401, "Unauthorized")
             return self._send_json(200, {"config": self._notifications_public_payload()})
 
+        if sp == "/api/cover":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_cover_get()
+
         if sp == "/api/op/status":
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
@@ -4432,9 +4741,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(404, "task not found")
             return self._send_json(200, st)
 
-        # SPA routes
-        if sp == "/" or sp == "/app" or sp == "/app/":
-            self.path = self._base_path + "index.html"
+        if sp in ("/favicon.ico",):
+            return self._serve_root_favicon()
+        if sp in ("/cover-favicon", "/cover-favicon.svg"):
+            return self._serve_cover_favicon()
+        if sp in ("/admin-favicon.svg",):
+            return self._serve_admin_favicon()
+
+        # Public cover: always at /index.html so the admin can preview it.
+        # Site root is the cover until login; after login it is the admin.
+        logged_in = (not self._auth_enabled) or bool(self._session_user())
+        if sp == "/index.html" or (sp == "/" and not logged_in):
+            return self._serve_cover_page()
+        if sp == "/" or sp == "/app" or sp == "/app/" or sp == "/admin.html":
+            self.path = self._base_path + "admin.html"
             return super().do_GET()
 
         self.path = sp
@@ -4451,9 +4771,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
 
         if self._auth_enabled and not self._require_session():
             if not (sp.startswith("/api/") and not sp.startswith("/api/auth/")):
-                next_path = sp if sp.startswith("/") else self._base_path
                 self.send_response(302)
-                self.send_header("Location", f"{self._base_path}login.html?next={next_path}")
+                self.send_header("Location", self._base_path)
                 self.end_headers()
                 return
 
@@ -4486,12 +4805,26 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             return
 
-        if sp == "/" or sp == "/app" or sp == "/app/":
-            self.path = self._base_path + "index.html"
-            return super().do_HEAD()
+        self._head_only = True
+        try:
+            if sp in ("/favicon.ico",):
+                return self._serve_root_favicon()
+            if sp in ("/cover-favicon", "/cover-favicon.svg"):
+                return self._serve_cover_favicon()
+            if sp in ("/admin-favicon.svg",):
+                return self._serve_admin_favicon()
 
-        self.path = sp
-        return super().do_HEAD()
+            logged_in = (not self._auth_enabled) or bool(self._session_user())
+            if sp == "/index.html" or (sp == "/" and not logged_in):
+                return self._serve_cover_page()
+            if sp == "/" or sp == "/app" or sp == "/app/" or sp == "/admin.html":
+                self.path = self._base_path + "admin.html"
+                return super().do_HEAD()
+
+            self.path = sp
+            return super().do_HEAD()
+        finally:
+            self._head_only = False
 
     def do_POST(self):
         p = self.path.split("?", 1)[0]
@@ -4531,6 +4864,16 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_json_bytes({"ok": True}))
             return
+
+        if sp == "/api/cover/save":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_cover_save(self._read_json_body())
+
+        if sp == "/api/cover/reset":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._api_cover_reset()
 
         if sp == "/api/auth/logout":
             if not self._auth_enabled:

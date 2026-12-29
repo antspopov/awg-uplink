@@ -104,7 +104,7 @@ sudo ./awg-webui-bootstrap.sh --uninstall
 ## После установки
 
 1. **URL входа** — в конце мастера выводится сводка: режим HTTPS, **логин/пароль**, список URL по интерфейсам (часто `https://<ip>:<mask_port>` при самоподписанном сертификате). При **Let's Encrypt** основной адрес вида `https://<ваш-домен>:<mask_port>`.
-2. Откройте ссылку в браузере → страница **входа** → дайджест-аутентификация (challenge-response), далее **cookie-сессия**.
+2. Откройте ссылку в браузере → **обложка сайта** (без признаков панели) → кнопка **Login** → страница входа → дайджест-аутентификация (challenge-response), далее **cookie-сессия**. HTML обложки, favicon и заголовок вкладки меняются на экране **Сайт**.
 3. Сервис веб-интерфейса: **`awg-uplink-webui.service`** (слушает `127.0.0.1` и порт из `webui.env`, наружу — **nginx**).
 4. Первый шаг в UI: заполнить и **сохранить** блок **«Настройка интерфейсов»** — до этого остальные разделы (туннель, роутинг, DNS, MTProto и т.д.) **заблокированы** подсказкой-оверлеем.
 
@@ -163,6 +163,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 | `/etc/awg-uplink-webui/tunnels.json` | Два туннеля (вкл/выкл), failover, список ping-целей |
 | `/etc/awg-uplink-webui/georouting.json` | Режимы georouting, списки, целевой интерфейс |
 | `/etc/awg-uplink-webui/dns.json` | DNS upstream, dnscrypt, брандмауэр по портам, опции AmneziaDNS |
+| `/etc/awg-uplink-webui/cover/` | Своя HTML-обложка (`index.html`), favicon и `cover.json` (заголовок вкладки) |
 | `/var/lib/awg-uplink-webui/sessions.json` | Сохранённые сессии входа (чтобы после перезапуска UI не выкидывало из аккаунта до истечения срока) |
 | `AWG_WEBUI_SESSIONS_FILE` | Переопределение пути к файлу сессий |
 | `/etc/amnezia/amneziawg/awg-uplink.conf` | Конфиг туннеля (импорт из UI) |

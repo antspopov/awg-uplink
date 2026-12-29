@@ -1,0 +1,1242 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AWG Split Gate — управление</title>
+    <base id="baseTag" href="./" />
+    <link rel="icon" href="./admin-favicon.svg" />
+    <meta name="theme-color" content="#23292f" />
+    <link rel="stylesheet" href="./styles.css?v=20261229-32" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261229-32" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo" title="AWG Split Gate" aria-label="AWG Split Gate">
+            <span class="logo__mark">AWG</span>
+            <span class="logo__divider" aria-hidden="true"></span>
+            <span class="logo__gate">SG</span>
+          </div>
+          <div class="brand-text">
+            <div class="title">AWG Split Gate</div>
+            <div class="subtitle">Веб‑интерфейс управления шлюзом</div>
+          </div>
+        </div>
+        <div class="topbar-mid">
+          <div id="amneziaSetupNotice" class="topbar-notice hidden" role="status" aria-live="polite">
+            <span class="topbar-notice__marker" aria-hidden="true"></span>
+            <span class="topbar-notice__text topbar-notice__text--blink">
+              Для полноценной работы сервиса установите на сервер <strong>AmneziaVPN</strong>.
+            </span>
+            <button class="btn btn--sm btn--ghost" type="button" id="amneziaSetupDetailsBtn">
+              Подробнее
+            </button>
+          </div>
+          <div id="updateAvailableNotice" class="topbar-notice topbar-notice--update hidden" role="status" aria-live="polite">
+            <span class="topbar-notice__marker" aria-hidden="true"></span>
+            <span class="topbar-notice__text topbar-notice__text--blink">
+              Доступна новая версия: <strong id="updateNoticeVersionBrief">—</strong>
+            </span>
+            <button class="btn btn--sm btn--ghost" type="button" id="updateNoticeDetailsBtn">Подробнее</button>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button class="btn" type="button" id="logoutBtn">Выйти</button>
+        </div>
+      </header>
+
+
+      <div class="admin-shell">
+        <nav class="admin-nav" id="adminNav" aria-label="Разделы панели">
+          <button type="button" class="admin-nav__btn is-active" data-screen="overview">Обзор</button>
+          <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы</button>
+          <button type="button" class="admin-nav__btn" data-screen="tunnels" data-gated="1">Туннели</button>
+          <button type="button" class="admin-nav__btn" data-screen="routing" data-gated="1">Маршрутизация</button>
+          <button type="button" class="admin-nav__btn" data-screen="dns" data-gated="1">DNS</button>
+          <button type="button" class="admin-nav__btn" data-screen="notify" data-gated="1">Уведомления</button>
+          <button type="button" class="admin-nav__btn" data-screen="mtproto" data-gated="1">MTProto</button>
+          <button type="button" class="admin-nav__btn" data-screen="cover">Сайт</button>
+        </nav>
+      <main class="content">
+        <section class="panel">
+          <div class="admin-screen is-active" data-screen="overview" id="screen-overview">
+          <div class="panel-head">
+            <h2>Мониторинг сервера</h2>
+            <div class="hint">Обновление каждые 2 секунды (CPU, RAM, сеть, load, uptime).</div>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric-card">
+              <div class="metric-title">CPU</div>
+              <div class="metric-value" id="mCpu">--%</div>
+              <div class="metric-bar"><div class="metric-bar-fill" id="mCpuBar"></div></div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-title">RAM</div>
+              <div class="metric-corner" id="mMemDetails">-- / --</div>
+              <div class="metric-value" id="mMem">--%</div>
+              <div class="metric-bar"><div class="metric-bar-fill" id="mMemBar"></div></div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-title">Сеть RX/TX</div>
+              <div class="metric-value metric-value--sm" id="mNet">-- / --</div>
+              <div class="metric-sub" id="mNetTotals">Σ -- / --</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-title">Load Avg</div>
+              <div class="metric-value metric-value--sm" id="mLoad">-- -- --</div>
+              <div class="metric-sub" id="mCpuCount">CPU: --</div>
+            </div>
+            <div class="metric-card">
+              <div class="metric-title">Uptime</div>
+              <div class="metric-value metric-value--sm" id="mUptime">--</div>
+              <div class="metric-sub" id="mUpdatedAt">обновление: --</div>
+            </div>
+          </div>
+
+          <div class="panel-head overview-status-head">
+            <h2>Состояние шлюза</h2>
+          </div>
+          <div class="overview-status-sections">
+            <section class="overview-status-section" aria-labelledby="ovSectionNetwork">
+              <h3 id="ovSectionNetwork">Сеть</h3>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Egress</div>
+                  <div class="status" id="ovEgressStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не применено</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Ingress</div>
+                  <div class="status" id="ovIngressStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не применено</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="overview-status-section" aria-labelledby="ovSectionTunnels">
+              <h3 id="ovSectionTunnels">Туннели</h3>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Туннель 1</div>
+                  <div class="status" id="ovTunnel1Status">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">неизвестно</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Туннель 2</div>
+                  <div class="status" id="ovTunnel2Status">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">неизвестно</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Failover</div>
+                  <div class="status" id="ovTunnelFailoverStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">failover: —</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="overview-status-section" aria-labelledby="ovSectionRouting">
+              <h3 id="ovSectionRouting">Маршрутизация</h3>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Маршрут</div>
+                  <div class="status" id="ovRoutingStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не применено</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Georouting</div>
+                  <div class="status" id="ovGeoStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">выберите режим georouting</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Списки IP</div>
+                  <div class="status" id="ovGeoIpStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">готовые списки: 0 (не задано)</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Списки доменов</div>
+                  <div class="status" id="ovGeoDomainStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">готовые списки: 0 (не задано)</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+            <section class="overview-status-section" aria-labelledby="ovSectionServices">
+              <h3 id="ovSectionServices">Сервисы</h3>
+              <div class="overview-status-list">
+                <div class="overview-status-row">
+                  <div class="overview-status-name">DNS</div>
+                  <div class="status" id="ovDnsStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не загружено</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">Уведомления</div>
+                  <div class="status" id="ovNotifyStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не загружено</span>
+                  </div>
+                </div>
+                <div class="overview-status-row">
+                  <div class="overview-status-name">MTProto</div>
+                  <div class="status" id="ovMtprotoStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">health: неизвестно</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          </div>
+
+          <div class="admin-screen" data-screen="interfaces" id="screen-interfaces">
+          <div class="panel-head">
+            <h2>Настройка интерфейсов</h2>
+            <div class="hint">Настройка сетевых параметров сервера.</div>
+          </div>
+
+          <div class="grid interface-grid">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Egress интерфейс</div>
+                <div class="status" id="egressStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не применено</span>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="field">
+                  <label>Интерфейс</label>
+                  <select id="egressDev"></select>
+                </div>
+                <div class="field">
+                  <label>IPv4 адрес</label>
+                  <select id="egressIp"></select>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="field field--full-width">
+                  <label>Шлюз (IPv4)</label>
+                  <input id="egressGw" type="text" placeholder="например: 192.0.2.1" />
+                  <div class="help">
+                    Egress — основной выход в интернет с маршрутом по умолчанию.
+                    Если шлюз не указан, будет использовано системное значение.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title">Ingress интерфейс</div>
+                <div class="status" id="ingressStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не применено</span>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="field">
+                  <label>Интерфейс</label>
+                  <select id="ingressDev"></select>
+                </div>
+                <div class="field">
+                  <label>IPv4 адрес</label>
+                  <select id="ingressIp"></select>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="field field--full-width">
+                  <label>Шлюз (IPv4)</label>
+                  <input id="ingressGw" type="text" placeholder="например: 198.51.100.1" />
+                  <div class="help">
+                    Ingress — дополнительный интерфейс/адрес для подключения пользователей к серверу из интернета.
+                    Если дополнительного интерфейса/адреса на сервере нет, настраивать ingress не нужно — роль ingress
+                    возьмет на себя Egress интерфейс.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="interface-fw-outer">
+            <div class="card interface-fw-card">
+              <div class="card-head">
+                <div class="card-title">Файрвол и порты</div>
+                <div class="iface-fw-head-toggle">
+                  <span class="iface-fw-toggle-text" id="ifaceFwToggleLabel">Включить файрвол</span>
+                  <label class="toggle-switch iface-fw-toggle" title="Включить или выключить файрвол панели">
+                    <input
+                      type="checkbox"
+                      id="ifaceFwEnabled"
+                      role="switch"
+                      aria-labelledby="ifaceFwToggleLabel"
+                      checked
+                    />
+                    <span class="toggle-switch-slider" aria-hidden="true"></span>
+                  </label>
+                </div>
+              </div>
+              <p class="iface-fw-reserved-note" id="ifaceFwReservedNote"></p>
+              <p class="iface-fw-reserved-ports">
+                Всегда открыты (нельзя удалить):
+                <span class="iface-fw-reserved-list" id="ifaceFwReservedPorts"></span>
+              </p>
+              <div class="row">
+                <div class="field">
+                  <label for="ifaceFwEgressPorts">Дополнительные порты TCP на egress</label>
+                  <input id="ifaceFwEgressPorts" type="text" placeholder="22" />
+                </div>
+                <div class="field" id="ifaceFwIngressField">
+                  <label for="ifaceFwIngressPorts">Дополнительные порты TCP на ingress</label>
+                  <input id="ifaceFwIngressPorts" type="text" placeholder="22" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <div class="actions-note">Проверьте параметры перед сохранением.</div>
+            <button class="btn" type="button" id="netplanOpenBtn">Правка netplan</button>
+            <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
+          </div>
+
+          </div>
+
+          <div id="ifaceConfigGate" class="iface-config-gate">
+          <div class="admin-screen" data-screen="tunnels" id="screen-tunnels" data-gated="1">
+            <div class="card interface-tunnel-card">
+              <div class="card-head">
+                <div class="card-title">Туннельные интерфейсы</div>
+                <div class="status" id="tunnelFailoverStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text" id="tunnelFailoverStatusText">failover: —</span>
+                </div>
+              </div>
+              <p class="help tunnel-failover-hint" id="tunnelFailoverHint">
+                При включённых обоих туннелях трафик идёт через первый; при сбое первого — через второй (если второй доступен).
+                Проверка — ping по списку ниже.
+                Конфиг AmneziaWG 3.1 нельзя преобразовать в 2.0; конфиг 2.0 работает на стеке 3.1.
+                Failover двух туннелей разных версий допускается.
+              </p>
+              <p class="help tunnel-stack-line" id="tunnelStackLine">Стек AmneziaWG: —</p>
+
+              <div class="tunnel-dual-grid">
+                <div class="tunnel-panel" data-tunnel-id="tunnel1">
+                  <div class="tunnel-panel-head">
+                    <div class="tunnel-panel-title">Туннель 1 <span class="tunnel-ifname">(awg-uplink)</span> <span class="tunnel-proto-badge" data-tunnel-id="tunnel1" hidden></span></div>
+                    <label class="toggle-switch iface-fw-toggle" title="Включить туннель 1">
+                      <input type="checkbox" id="tunnel1Enabled" role="switch" checked />
+                      <span class="toggle-switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                  <div class="status tunnel-status-line" id="tunnel1Status">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">неизвестно</span>
+                  </div>
+                  <div class="help tunnel-ping-line" data-tunnel-id="tunnel1"></div>
+                  <div class="help tunnel-help" data-tunnel-id="tunnel1">Конфиг не задан.</div>
+                  <div class="panel-actions tunnel-panel-actions">
+                    <div class="panel-actions__start">
+                      <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel1" />
+                      <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel1">Файл…</button>
+                      <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel1">Текст…</button>
+                      <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel1" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
+                      <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel1" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
+                    </div>
+                    <button class="btn btn--primary tunnel-import-btn" type="button" data-tunnel-id="tunnel1" disabled>Импорт</button>
+                  </div>
+                </div>
+
+                <div class="tunnel-panel" data-tunnel-id="tunnel2">
+                  <div class="tunnel-panel-head">
+                    <div class="tunnel-panel-title">Туннель 2 <span class="tunnel-ifname">(awg-uplink-2)</span> <span class="tunnel-proto-badge" data-tunnel-id="tunnel2" hidden></span></div>
+                    <label class="toggle-switch iface-fw-toggle" title="Включить туннель 2">
+                      <input type="checkbox" id="tunnel2Enabled" role="switch" />
+                      <span class="toggle-switch-slider" aria-hidden="true"></span>
+                    </label>
+                  </div>
+                  <div class="status tunnel-status-line" id="tunnel2Status">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">неизвестно</span>
+                  </div>
+                  <div class="help tunnel-ping-line" data-tunnel-id="tunnel2"></div>
+                  <div class="help tunnel-help" data-tunnel-id="tunnel2">Конфиг не задан.</div>
+                  <div class="panel-actions tunnel-panel-actions">
+                    <div class="panel-actions__start">
+                      <input class="file-input-hidden tunnel-file-input" type="file" accept=".conf,.txt" data-tunnel-id="tunnel2" />
+                      <button class="btn tunnel-choose-file" type="button" data-tunnel-id="tunnel2">Файл…</button>
+                      <button class="btn tunnel-open-text" type="button" data-tunnel-id="tunnel2">Текст…</button>
+                      <button class="btn tunnel-restart-btn" type="button" data-tunnel-id="tunnel2" disabled title="Сначала импортируйте конфиг (.conf или vpn://)">Перезапуск</button>
+                      <button class="btn btn--danger tunnel-delete-btn" type="button" data-tunnel-id="tunnel2" disabled title="Удалить файл конфигурации и остановить туннель">Удалить конфиг</button>
+                    </div>
+                    <button class="btn btn--primary tunnel-import-btn" type="button" data-tunnel-id="tunnel2" disabled>Импорт</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row tunnel-health-row">
+                <div class="field">
+                  <label for="tunnelHealthTargets">Адреса для проверки (ping, через каждый включённый туннель)</label>
+                  <input id="tunnelHealthTargets" type="text" placeholder="1.1.1.1, 8.8.8.8" />
+                </div>
+                <div class="field tunnel-health-interval">
+                  <label for="tunnelHealthInterval">Интервал, сек</label>
+                  <input id="tunnelHealthInterval" type="number" min="5" step="1" value="30" placeholder="30" />
+                </div>
+              </div>
+              <div class="panel-actions">
+                <button class="btn btn--primary" type="button" id="tunnelSettingsSaveBtn">Сохранить проверку связи</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="admin-screen" data-screen="routing" id="screen-routing" data-gated="1">
+          <div class="panel-head">
+            <h2>Роутинг</h2>
+            <div class="hint">Выбор режима маршрута по умолчанию.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Маршрут по умолчанию</div>
+                <div class="status" id="routingModeStatus">
+                  <span class="dot dot--warn"></span>
+                  <span class="status-text">не применено</span>
+                </div>
+              </div>
+            </div>
+            <div class="routing-modes" id="routingModes">
+              <button class="btn routing-mode-btn is-active" type="button" data-route-mode="egress">
+                В Egress
+              </button>
+              <button class="btn routing-mode-btn" type="button" data-route-mode="tunnel">
+                В тунельный интерфейс
+              </button>
+              <button class="btn routing-mode-btn" type="button" data-route-mode="georouting">
+                Использовать georouting
+              </button>
+            </div>
+          </div>
+
+          <div class="card geo-routing-settings-card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Настройка georouting</div>
+                <div class="status" id="geoRoutingStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">выберите режим georouting</span>
+                </div>
+              </div>
+            </div>
+            <fieldset id="geoRoutingFieldset" class="geo-fieldset" disabled>
+              <div class="row">
+                <div class="field">
+                  <label>Куда отправлять маршрут до ресурсов из списка</label>
+                  <select id="geoRouteTarget">
+                    <option value="tunnel">Тунельный интерфейс</option>
+                    <option value="egress">Egress</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field geo-modes-field">
+                <label>Режимы georouting</label>
+                <div class="geo-columns">
+                  <div class="geo-col">
+                    <div class="geo-toggle-row">
+                      <button class="switch geo-switch" id="geoIpModeBtn" type="button" title="Включить IP список"></button>
+                      <span class="geo-toggle-label">По списку IP</span>
+                    </div>
+                    <div class="geo-ready-row">
+                      <div class="status" id="geoIpReadyStatus">
+                        <span class="dot dot--unknown"></span>
+                        <span class="status-text">готовые списки: 0 (не задано)</span>
+                      </div>
+                      <div class="geo-ready-actions">
+                        <button class="btn geo-link-btn" id="geoIpReadyAddBtn" type="button">Готовые списки IP</button>
+                      </div>
+                    </div>
+                    <div class="geo-list-grid">
+                      <button class="btn geo-list-btn" id="geoEditIpIncludeBtn" type="button">Включить IP</button>
+                      <button class="btn geo-list-btn" id="geoEditIpExcludeBtn" type="button">Исключить IP</button>
+                    </div>
+                  </div>
+                  <div class="geo-col">
+                    <div class="geo-toggle-row">
+                      <button class="switch geo-switch" id="geoDomainModeBtn" type="button" title="Включить доменные списки"></button>
+                      <span class="geo-toggle-label">По списку доменов</span>
+                    </div>
+                    <div class="geo-ready-row">
+                      <div class="status" id="geoDomainReadyStatus">
+                        <span class="dot dot--unknown"></span>
+                        <span class="status-text">готовые списки: 0 (не задано)</span>
+                      </div>
+                      <div class="geo-ready-actions">
+                        <button class="btn geo-link-btn" id="geoDomainReadyAddBtn" type="button">Готовые списки доменов</button>
+                      </div>
+                    </div>
+                    <div class="geo-list-grid">
+                      <button class="btn geo-list-btn" id="geoEditDomainIncludeBtn" type="button">Включить домен</button>
+                      <button class="btn geo-list-btn" id="geoEditDomainExcludeBtn" type="button">Исключить домен</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="help">Можно включить оба режима одновременно. Списки классифицирует mihomo: домен берётся из DNS-сопоставления и из сниффинга (HTTP, TLS SNI, QUIC). Ядерные туннели AmneziaWG не заменяются.</div>
+              </div>
+            </fieldset>
+          </div>
+
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="geoApplyBtn" type="button" disabled>Применить</button>
+          </div>
+
+          </div>
+
+          <div class="admin-screen" data-screen="dns" id="screen-dns" data-gated="1">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h2>Настройка DNS</h2>
+            </div>
+            <div class="hint">
+              Сводка сервисов и DoT/DoH — в блоке «Состояние DNS» ниже. Dnsmasq слушает все интерфейсы; dnscrypt-proxy —
+              только localhost; остальные домены идут на серверы из списка dnsmasq.
+            </div>
+          </div>
+
+          <div class="card dns-health-card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Состояние DNS</div>
+                <div class="status" id="dnsHealthOverallStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не загружено</span>
+                </div>
+              </div>
+            </div>
+            <div class="mt-health-list">
+              <div class="mt-health-row">
+                <div class="mt-health-key">dnsmasq</div>
+                <div class="mt-health-val">
+                  <div class="status status--health-cell" id="dnsHealthDnsmasqStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">—</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-health-row">
+                <div class="mt-health-key">dnscrypt-proxy</div>
+                <div class="mt-health-val">
+                  <div class="status status--health-cell" id="dnsHealthDnscryptStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">—</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-health-row">
+                <div class="mt-health-key">Amnezia DNS</div>
+                <div class="mt-health-val">
+                  <div class="status status--health-cell" id="dnsHealthAmneziaStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">—</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-health-row">
+                <div class="mt-health-key">DoT / DoH</div>
+                <div class="mt-health-val">
+                  <div class="status status--health-cell" id="dnsHealthDotStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">—</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card dns-settings-card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">Dnsmasq и dnscrypt-proxy</div>
+              </div>
+              <div class="users-head-right">
+                <div class="users-meta" id="dnsLastUpdated">Списки доменов: не обновлялись</div>
+              </div>
+            </div>
+
+            <div class="row dns-settings-row">
+              <div class="field">
+                <label>Серверы для dnsmasq (прямые запросы, по строке на сервер)</label>
+                <textarea id="dnsUpstreamTa" class="dns-textarea" rows="4" spellcheck="false" placeholder="77.88.8.8&#10;77.88.8.1"></textarea>
+              </div>
+              <div class="field">
+                <label>Серверы dnscrypt-proxy (имена из public-resolvers, по одному на строку)</label>
+                <textarea id="dnsDnscryptTa" class="dns-textarea" rows="4" spellcheck="false" placeholder="cloudflare&#10;google"></textarea>
+              </div>
+            </div>
+
+            <div class="field dns-amnezia-watch-field">
+              <div class="dns-amnezia-watch-row">
+                <label class="dns-amnezia-watch-text" for="dnsAmneziaWatchToggle">
+                  Подмена AmneziaDNS (Unbound) на dnsmasq хоста
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="dnsAmneziaWatchToggle" role="switch" />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="help dns-amnezia-watch-desc">
+                Нужна для снижения риска утечки DNS и чтобы запросы клиентов AmneziaVPN к контейнеру AmneziaDNS проходили
+                через ваш dnsmasq/dnscrypt на шлюзе docker-сети (обычно <code>172.29.172.1</code>). При режиме маршрутизации по
+                спискам доменов (georouting) опция включена и заблокирована: DNS остаётся одним из источников имени, рядом со сниффингом.
+              </div>
+              <div class="help dns-amnezia-watch-apphint">
+                В приложении Amnezia VPN на сервере должен быть установлен сервис AmneziaDNS (контейнер):
+                Settings → Servers → Ваш сервер → Services → AmneziaDNS → Install.
+                Также необходимо включить пересылку DNS: Settings → Connections → Use AmneziaDNS.
+                Тогда клиенты шлют DNS в контейнер, а мы перенаправляем его на хостовый dnsmasq/dnscrypt.
+              </div>
+              <div class="help">
+                Фоновый сервер проверяет конфигурацию примерно каждые 30 с; после подмены контейнер AmneziaDNS перезапускается
+                только если действительно изменился форвард корня «.» (не на каждом цикле).
+              </div>
+            </div>
+
+            <div class="field dns-amnezia-watch-field">
+              <div class="dns-amnezia-watch-row">
+                <label class="dns-amnezia-watch-text" for="dnsTransportLockToggle">
+                  Блокировка DNS over TLS и DNS over HTTPS, перехват DNS-запросов
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="dnsTransportLockToggle" role="switch" />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="help dns-amnezia-watch-desc">
+                Использовать с осторожностью: на некоторых клиентах возможны сбои (жёстко прошитые резолверы, приложения с
+                собственным DNS).
+              </div>
+              <div class="help dns-amnezia-watch-desc">
+                На шлюзе включается перенаправление UDP/TCP 53 в Docker-сети Amnezia на Dnsmasq (<code>172.29.172.1</code>
+                или фактический Gateway сети), блокируется DoT (853) и HTTPS к типичным публичным DoH. Так проще удержать
+                запросы на вашем Dnsmasq/dnscrypt, снизить утечки DNS и сделать стабильнее режим «По списку доменов» в
+                геомаршрутизации.
+              </div>
+              <div class="help">
+                Опция самостоятельна: не связана с подменой AmneziaDNS и режимами геомаршрутизации; действует по флагу в
+                <code>dns.json</code> после «Применить» или загрузки юнита при старте системы.
+              </div>
+            </div>
+
+            <div class="help">
+              Домены из защищённых готовых списков всегда уходят в dnscrypt; остальные готовые списки и include/exclude — при включённом режиме «по доменам» в georouting. Обновление списков — каждые 6 ч или по «Применить».
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="dnsApplyBtn" type="button">Применить</button>
+          </div>
+
+          </div>
+
+          <div class="admin-screen" data-screen="notify" id="screen-notify" data-gated="1">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h2>Push-уведомления (ntfy)</h2>
+              <div class="status" id="notifyServiceStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не загружено</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card notify-card">
+            <div class="help notify-intro">
+              Уведомления на Android и iOS через приложение <strong>ntfy</strong>. Сервер на этом шлюзе;
+              подписка — по QR (Android) или вручную по URL сервера и topic.
+            </div>
+
+            <div class="field notify-app-links">
+              <label>Скачать приложение ntfy</label>
+              <div class="store-links notify-store-links">
+                <a
+                  class="store-link store-link--play"
+                  href="https://play.google.com/store/apps/details?id=io.heckel.ntfy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Google Play (Android)</a>
+                <a
+                  class="store-link store-link--apple"
+                  href="https://apps.apple.com/app/ntfy/id1625399547"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >App&nbsp;Store (iPhone / iPad)</a>
+                <a
+                  class="store-link store-link--fdroid"
+                  href="https://f-droid.org/packages/io.heckel.ntfy/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >F-Droid (Android)</a>
+              </div>
+            </div>
+
+            <div class="field notify-enable-row">
+              <div class="dns-amnezia-watch-row">
+                <label class="dns-amnezia-watch-text" for="notifyEnabledToggle">
+                  Включить отправку уведомлений с шлюза
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="notifyEnabledToggle" role="switch" />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="notify-subscribe-block">
+              <div class="field">
+                <label>URL сервера ntfy (для приложения)</label>
+                <div class="notify-copy-row">
+                  <input type="text" id="notifyServerUrl" class="input notify-input" readonly spellcheck="false" />
+                  <button class="btn btn--sm" type="button" id="notifyCopyServerBtn">Копировать</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Topic (канал)</label>
+                <div class="notify-copy-row">
+                  <input type="text" id="notifyTopic" class="input notify-input" readonly spellcheck="false" />
+                  <button class="btn btn--sm" type="button" id="notifyCopyTopicBtn">Копировать</button>
+                </div>
+              </div>
+              <div class="field notify-qr-field">
+                <label>Подписка (QR для Android)</label>
+                <div id="notifyQrWrap" class="notify-qr-wrap hidden">
+                  <canvas id="notifyQrCanvas" class="notify-qr-canvas" width="200" height="200" aria-label="QR-код подписки ntfy"></canvas>
+                </div>
+                <div id="notifyQrError" class="help notify-qr-error hidden">
+                  Не удалось построить QR-код. Используйте URL сервера и topic выше.
+                </div>
+                <div class="help notify-qr-hint">
+                  Отсканируйте камерой телефона — откроется приложение ntfy и предложит подписаться.
+                  На iOS QR с <code>ntfy://</code> обычно не работает: укажите URL сервера и topic вручную.
+                </div>
+              </div>
+            </div>
+
+            <div class="help notify-apps-help">
+              <strong>Подключение:</strong> в ntfy укажите URL сервера как Default Server, затем topic (или QR на Android).
+              На iOS Default Server должен совпадать с полем выше посимвольно, включая порт.
+              <strong>WebSocket</strong> можно включить в настройках подписки — сервер поддерживает и WebSocket, и обычный режим (JSON stream).
+              Самоподписанный сертификат — разрешите в настройках приложения вручную.
+              Мгновенный пуш на iOS — это сигнал через ntfy.sh; текст телефон забирает с этого шлюза.
+              Если на экране только «New message», телефон не достучался до шлюза (сеть или сертификат).
+              Если пуши пропали совсем — удалите подписку на topic и добавьте её снова.
+            </div>
+
+            <div class="notify-alerts-grid">
+              <div class="field notify-alert-row">
+                <label class="dns-amnezia-watch-text" for="notifyAlertTunnels">
+                  Туннели (failover, недоступность, восстановление)
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="notifyAlertTunnels" role="switch" checked />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="field notify-alert-row">
+                <label class="dns-amnezia-watch-text" for="notifyAlertListErrors">
+                  Ошибки обновления списков (georouting)
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="notifyAlertListErrors" role="switch" checked />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+              <div class="field notify-alert-row">
+                <label class="dns-amnezia-watch-text" for="notifyAlertServiceErrors">
+                  Ошибки запуска сервисов
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="notifyAlertServiceErrors" role="switch" checked />
+                  <span class="toggle-switch-slider" aria-hidden="true"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <div class="panel-actions__start">
+              <button class="btn" id="notifyTestBtn" type="button">Тестовое уведомление</button>
+            </div>
+            <button class="btn btn--primary" id="notifySaveBtn" type="button">Сохранить</button>
+          </div>
+
+          </div>
+
+          <div class="admin-screen" data-screen="mtproto" id="screen-mtproto" data-gated="1">
+          <div class="panel-head">
+            <div class="panel-head-left">
+              <h2>Настройка MTProto</h2>
+              <div class="status" id="mtprotoServiceStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">health: неизвестно</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="mtprotoPanelRoot">
+          <div class="grid mtproto-grid">
+            <div class="card">
+              <div class="card-head">
+                <div class="users-head-left">
+                  <div class="card-title">Пользователи и ссылки</div>
+                  <div class="status" id="mtprotoUsersStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не загружено</span>
+                  </div>
+                </div>
+                <div class="users-head-right">
+                  <div class="users-meta" id="mtpUsersMeta">-- users · sessions --/-- · unassigned --</div>
+                </div>
+              </div>
+              <div class="mtp-users-list" id="mtpUsersBody"></div>
+              <div class="panel-actions">
+                <button class="btn" id="mtpOpenAddUserBtn" type="button">Добавить пользователя</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="users-head-left">
+                  <div class="card-title">Состояние маскировки</div>
+                  <div class="status" id="mtpMaskStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">не загружено</span>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-health-list">
+                <div class="mt-health-row">
+                  <div class="mt-health-key">Режим</div>
+                  <div class="mt-health-val">
+                    <div class="status status--health-cell" id="mtpMaskModeStatus">
+                      <span class="dot dot--unknown"></span>
+                      <span class="status-text">—</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-health-row">
+                  <div class="mt-health-key">Конечная точка</div>
+                  <div class="mt-health-val">
+                    <div class="status status--health-cell" id="mtpMaskEndpointStatus">
+                      <span class="dot dot--unknown"></span>
+                      <span class="status-text">—</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-health-row">
+                  <div class="mt-health-key">Nginx</div>
+                  <div class="mt-health-val">
+                    <div class="status status--health-cell" id="mtpMaskNginxStatus">
+                      <span class="dot dot--unknown"></span>
+                      <span class="status-text">—</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="mt-health-row">
+                  <div class="mt-health-key">Таймер health</div>
+                  <div class="mt-health-val">
+                    <div class="status status--health-cell" id="mtpMaskTimerStatus">
+                      <span class="dot dot--unknown"></span>
+                      <span class="status-text">—</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card mtproto-config-card">
+            <div class="card-head">
+              <div class="users-head-left">
+                <div class="card-title">config.toml</div>
+                <div class="status" id="mtpConfigStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">не загружено</span>
+                </div>
+              </div>
+              <div class="users-head-right">
+                <div class="users-meta" id="mtpConfigPathLabel">Путь: --</div>
+              </div>
+            </div>
+            <div class="mtp-config-extras">
+              <div class="row">
+                <div class="field">
+                  <label>Исходящий интерфейс</label>
+                  <select id="mtpOutboundMode">
+                    <option value="direct">direct</option>
+                    <option value="egress">Egress</option>
+                    <option value="tunnel">Тунельный интерфейс</option>
+                  </select>
+                  <div class="status mtp-outbound-status" id="mtpOutboundStatus">
+                    <span class="dot dot--unknown"></span>
+                    <span class="status-text">—</span>
+                  </div>
+                </div>
+              </div>
+              <div class="users-meta" id="mtpOutboundMeta"></div>
+            </div>
+            <div class="panel-actions">
+              <button class="btn" id="mtpOpenConfigBtn" type="button">Правка config.toml</button>
+            </div>
+          </div>
+          </div>
+          <div class="panel-actions">
+            <button class="btn btn--primary" id="mtpInstallBtn" type="button">Установить</button>
+          </div>
+          </div>
+          <div class="iface-config-gate__overlay hidden" id="ifaceConfigGateOverlay">
+            <div class="iface-config-gate__overlay-text">
+              Сначала заполните и сохраните «Настройка интерфейсов». До этого туннельный интерфейс, роутинг и остальные разделы недоступны.
+            </div>
+          </div>
+          </div>
+
+          <div class="admin-screen" data-screen="cover" id="screen-cover">
+          <div class="panel-head">
+            <h2>Публичный сайт</h2>
+            <div class="hint">
+              До входа посетитель видит обложку. Кнопка Login вставляется сервером справа сверху, даже если в HTML её нет.
+              Заголовок вкладки и favicon задаются здесь и подставляются при отдаче страницы.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Обложка</div>
+              <div class="status" id="coverStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не загружено</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field field--full-width">
+                <label for="coverTitle">Заголовок вкладки браузера</label>
+                <input id="coverTitle" type="text" maxlength="120" placeholder="Документы — BFS Lab" />
+              </div>
+            </div>
+            <div class="row">
+              <div class="field field--full-width">
+                <label for="coverFaviconFile">Favicon (PNG, ICO, SVG, JPEG или WebP)</label>
+                <div class="cover-favicon-row">
+                  <img id="coverFaviconPreview" class="cover-favicon-preview" alt="Текущий favicon" />
+                  <input id="coverFaviconFile" type="file" accept=".png,.ico,.svg,.jpg,.jpeg,.webp,image/png,image/x-icon,image/svg+xml,image/jpeg,image/webp" />
+                </div>
+                <div class="help">Если файл не выбран, остаётся текущий значок. Сброс возвращает стандартный favicon обложки.</div>
+              </div>
+            </div>
+            <div class="field field--full-width">
+              <label for="coverHtml">HTML обложки (один файл index)</label>
+              <textarea id="coverHtml" class="dns-textarea cover-html-textarea" rows="18" spellcheck="false" placeholder="<!doctype html>..."></textarea>
+              <div class="help">
+                Вставьте целую HTML-страницу. Логотип и название сайта задаются в этом HTML.
+                Кнопку Login в разметку добавлять не нужно: она появится при показе страницы.
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-actions">
+            <div class="panel-actions__start">
+              <button class="btn" type="button" id="coverPreviewBtn">Открыть сайт</button>
+              <button class="btn" type="button" id="coverResetBtn">Сбросить</button>
+            </div>
+            <button class="btn btn--primary" type="button" id="coverSaveBtn">Сохранить</button>
+          </div>
+          </div>
+        </section>
+      </main>
+      </div>
+
+      <footer class="footer">
+        <div class="footer-inner">
+          <span class="footer-brand">AWG Split Gate</span>
+          <span class="footer-version" id="footerAppVersion" aria-label="Версия панели"></span>
+        </div>
+      </footer>
+    </div>
+
+    <div class="modal-overlay hidden" id="amneziaSetupModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="amneziaSetupModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="amneziaSetupModalTitle">Установка AmneziaVPN на сервер</div>
+          <button class="icon-btn" id="amneziaSetupModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body modal-body--prose">
+          <p>
+            Серверные компоненты <strong>AmneziaVPN</strong> нужно ставить через <strong>мобильное приложение AmneziaVPN</strong>:
+            добавьте этот сервер в приложении (SSH-доступ) и выполните шаги мастера установки на машину.
+          </p>
+          <p class="modal-body__label">Приложение на телефон</p>
+          <div class="store-links">
+            <a
+              class="store-link store-link--play"
+              href="https://play.google.com/store/apps/details?id=org.amnezia.vpn"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Google Play (Android)</a>
+            <a
+              class="store-link store-link--apple"
+              href="https://apps.apple.com/app/amneziavpn/id1600529900"
+              target="_blank"
+              rel="noopener noreferrer"
+              >App&nbsp;Store (iPhone / iPad)</a>
+          </div>
+          <p class="muted">
+            Установить <strong>AmneziaDNS</strong> рекомендуется: на DNS-панели он используется для доменной маршрутизации и
+            автоматической настройки DNS-watch (без него часть DNS/geo-функций будет ограничена).
+          </p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn--primary" id="amneziaSetupModalOkBtn" type="button">Понятно</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="webuiUpdateModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="webuiUpdateModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="webuiUpdateModalTitle">Обновление</div>
+          <button class="icon-btn" id="webuiUpdateModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body modal-body--prose">
+          <p>
+            С сервера будет загружен код ветки <code id="webuiUpdateBranchLabel">main</code> репозитория
+            <code id="webuiUpdateRepoLabel">—</code>, будут обновлены файлы и зависимости apt, затем применены туннели,
+            маршрутизация (ifaces), firewall и таймеры geo/DNS. Файл
+            <code>/etc/awg-uplink-webui/webui.env</code> (логин и пароль) и настройки nginx / сертификаты не перезаписываются.
+          </p>
+          <p class="modal-body__label">Версии</p>
+          <ul class="webui-update-version-list">
+            <li>Текущая: <strong id="webuiUpdateCurrentVer">—</strong></li>
+            <li>На GitHub: <strong id="webuiUpdateLatestVer">—</strong></li>
+          </ul>
+          <p class="modal-body__label" id="webuiUpdateChangesLabel" hidden>Изменения</p>
+          <div id="webuiUpdateChanges" class="webui-update-changes hidden" role="region" aria-live="polite"></div>
+          <p class="muted" id="webuiUpdateBlockedHint" hidden></p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" type="button" id="webuiUpdateModalCancelBtn">Отмена</button>
+          <button class="btn btn--primary" type="button" id="webuiUpdateModalApplyBtn">Обновить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="importModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="importModalTitle">Импорт конфигурации (текст)</div>
+          <button class="icon-btn" id="importModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label>Вставьте содержимое exported.conf или строку AmneziaVPN</label>
+            <textarea id="confText" rows="12" placeholder="[Interface]&#10;...&#10;или vpn://..."></textarea>
+            <div class="help">
+              Можно вставить текст .conf, строку vpn:// из приложения AmneziaVPN или отсканировать QR-код камерой.
+              Текст остаётся в форме, пока вы не нажмёте «Импорт». Импорт записывает конфиг туннеля на сервер.
+            </div>
+          </div>
+          <div class="tunnel-qr-scan">
+            <div class="tunnel-qr-scan-actions">
+              <button class="btn" type="button" id="importModalScanBtn">Сканировать QR</button>
+              <button class="btn hidden" type="button" id="importModalScanStopBtn">Остановить камеру</button>
+            </div>
+            <div class="tunnel-qr-video-wrap hidden" id="importQrVideoWrap">
+              <video id="importQrVideo" class="tunnel-qr-video" playsinline muted autoplay></video>
+              <canvas id="importQrCanvas" class="hidden" aria-hidden="true"></canvas>
+            </div>
+            <div class="help" id="importQrStatus">Камера нужна только для сканирования QR. Если камеры нет, вставьте текст или выберите файл.</div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="importModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="importModalSaveBtn" type="button">Сохранить в форме</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="mtpUserModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtpUserModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="mtpUserModalTitle">Добавить пользователя MTProto</div>
+          <button class="icon-btn" id="mtpUserModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label>Имя пользователя</label>
+            <input id="mtpUserName" type="text" placeholder="например: alice" />
+          </div>
+          <div class="field field--spaced">
+            <label>Secret (32 hex)</label>
+            <input id="mtpUserSecret" type="text" placeholder="00112233445566778899aabbccddeeff" />
+          </div>
+          <div class="help" id="mtpUserFormStatus"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="mtpUserModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="mtpConfigModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtpConfigModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="mtpConfigModalTitle">Правка config.toml</div>
+          <button class="icon-btn" id="mtpConfigModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="muted modal-hint">
+            После «Сохранить» синхронизация Web UI может заново записать некоторые поля:
+            секция <code>[upstream]</code> (режим исходящего интерфейса),
+            в <code>[censorship]</code> — <code>mask</code>, <code>mask_port</code>, при заданном домене окружения —
+            <code>tls_domain</code>, в <code>[server]</code> — производные IP. Поле <code>drs</code> сохраняется как у вас
+            в тексте (по умолчанию включается при установке только если строки не было).
+          </p>
+          <textarea id="mtpConfigText" rows="16" placeholder="[server]&#10;..."></textarea>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="mtpConfigModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpConfigSaveBtn" type="button">Сохранить config.toml</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="geoListModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="geoListModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="geoListModalTitle">Правка списка</div>
+          <button class="icon-btn" id="geoListModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <textarea id="geoListText" rows="12" placeholder="по одному значению в строке"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="geoListCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="geoListSaveBtn" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="geoReadyModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="geoReadyModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="geoReadyModalTitle">Готовые списки</div>
+          <button class="icon-btn" id="geoReadyModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label>Добавить список</label>
+            <div class="routing-modes">
+              <input id="geoReadyNewUrl" type="text" placeholder="https://example.com/list.txt" />
+              <button class="btn" id="geoReadyAddBtn" type="button">Добавить список</button>
+            </div>
+          </div>
+          <div class="help" id="geoReadyModalHint">
+            Требуется URL до списка в формате <code>.lst</code> с простым перечислением:
+            один IP/сеть в одной строке (для IP-списков), один домен в одной строке (для доменных списков).
+          </div>
+          <div class="geo-ready-list" id="geoReadyList"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="geoReadyModalCloseBtn2" type="button">Закрыть</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="netplanModalOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="netplanModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="netplanModalTitle">Правка netplan</div>
+          <button class="icon-btn" id="netplanModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help" id="netplanPathHint">Файл: —</div>
+          <textarea id="netplanText" rows="18" placeholder="network: ..."></textarea>
+          <div class="help" id="netplanErrorHint"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="netplanModalCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="netplanSaveBtn" type="button">Сохранить и применить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="mtpInstallWarnOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtpInstallWarnTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="mtpInstallWarnTitle">Перед установкой/обновлением MTProto</div>
+          <button class="icon-btn" id="mtpInstallWarnCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help">
+            В некоторых сетях РФ установка MTProto может завершаться ошибкой из-за ограничений доступа к внешним ресурсам.
+          </div>
+          <div class="help">
+            Рекомендуется заранее настроить туннельный интерфейс с выходом через другую страну и временно переключить
+            маршрут по умолчанию в режим <code>В тунельный интерфейс</code>.
+          </div>
+          <div class="help">
+            После успешной установки можно вернуть прежний режим роутинга.
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="mtpInstallWarnCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpInstallWarnContinueBtn" type="button">Продолжить установку</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="mtpDeleteUserConfirmOverlay" aria-hidden="true">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mtpDeleteUserConfirmTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="mtpDeleteUserConfirmTitle">Удаление пользователя MTProto</div>
+          <button class="icon-btn" id="mtpDeleteUserConfirmCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help" id="mtpDeleteUserConfirmText">
+            Вы действительно хотите удалить пользователя?
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="mtpDeleteUserConfirmCancelBtn" type="button">Отмена</button>
+          <button class="btn btn--primary" id="mtpDeleteUserConfirmOkBtn" type="button">Удалить</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="./config.js"></script>
+    <script src="./app.js?v=20261229-32"></script>
+  </body>
+</html>
+

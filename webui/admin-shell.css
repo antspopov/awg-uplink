@@ -296,6 +296,26 @@ select:disabled option {
   cursor: not-allowed;
 }
 
+.cover-favicon-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cover-favicon-preview {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #fff;
+  object-fit: contain;
+}
+
+.cover-html-textarea {
+  min-height: 280px;
+}
+
 .content {
   padding: 22px 22px 28px;
   padding-top: 22px;
