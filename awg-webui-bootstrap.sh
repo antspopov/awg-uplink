@@ -41,6 +41,33 @@ fi
 log() { echo "${C_BLUE}[awg-webui-bootstrap]${C_RESET} $*"; }
 die() { echo "${C_RED}[awg-webui-bootstrap] ERROR:${C_RESET} $*" >&2; exit 1; }
 
+stamp_dev_install_version() {
+  # Branch dev keeps plain 2.0.0 in the repo; the installed string is 2.0.0-dev plus the commit.
+  local ver branch commit short base
+  [[ -f "$APP_ROOT/VERSION" ]] || return 0
+  ver=$(sed -n '1p' "$APP_ROOT/VERSION" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  branch="${AWG_UPLINK_UPDATE_BRANCH:-}"
+  if [[ -z "$branch" ]] && command -v git >/dev/null 2>&1; then
+    branch=$(git -C "$ROOTDIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  fi
+  if [[ "$branch" != "dev" && "$ver" != *-dev* ]]; then
+    return 0
+  fi
+  commit="${AWG_UPLINK_COMMIT:-}"
+  if [[ -z "$commit" ]] && command -v git >/dev/null 2>&1; then
+    commit=$(git -C "$ROOTDIR" rev-parse HEAD 2>/dev/null || true)
+  fi
+  base=$(printf '%s' "$ver" | sed -E 's/^[vV]//; s/-dev.*//; s/[[:space:]].*//')
+  [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+  short=$(printf '%s' "$commit" | tr -cd '0-9a-fA-F' | cut -c1-7 | tr 'A-F' 'a-f')
+  if [[ -n "$short" ]]; then
+    printf '%s\n' "${base}-dev ${short}" >"$APP_ROOT/VERSION"
+  else
+    printf '%s\n' "${base}-dev" >"$APP_ROOT/VERSION"
+  fi
+  chmod 644 "$APP_ROOT/VERSION" 2>/dev/null || true
+}
+
 # После копирования файлов: применить туннели и перезапустить юниты с обновлёнными скриптами.
 # Раньше перезапускался только webui — failover/ifaces могли остаться со старым кодом в памяти.
 migrate_legacy_tunnels_json() {
@@ -875,6 +902,7 @@ cp -a "$WEBUI_SRC/." "$APP_DIR/"
 
 if [[ -f "$ROOTDIR/VERSION" ]]; then
   install -m 644 "$ROOTDIR/VERSION" "$APP_ROOT/VERSION"
+  stamp_dev_install_version
 fi
 install -m 755 "$ROOTDIR/awg-webui-bootstrap.sh" "$APP_ROOT/awg-webui-bootstrap.sh"
 

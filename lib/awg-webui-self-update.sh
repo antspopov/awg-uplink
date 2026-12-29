@@ -30,6 +30,19 @@ TOP=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d ! -name '*.tgz' | head -1)
 [[ -n "$TOP" ]] || { echo "empty extract"; exit 1; }
 [[ -f "$TOP/awg-webui-bootstrap.sh" ]] || { echo "missing awg-webui-bootstrap.sh in archive"; exit 1; }
 
+export AWG_UPLINK_UPDATE_BRANCH="$REF"
+if COMMIT=$(
+  curl -fsSL -H "Accept: application/vnd.github+json" -H "User-Agent: awg-uplink-webui-update/1.0" \
+    "https://api.github.com/repos/${REPO}/commits/${REF}" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha",""))' 2>/dev/null
+); then
+  COMMIT=$(printf '%s' "$COMMIT" | tr -cd '0-9a-fA-F')
+  if [[ -n "$COMMIT" ]]; then
+    export AWG_UPLINK_COMMIT="$COMMIT"
+    echo "Resolved ${REF} commit ${COMMIT:0:7}"
+  fi
+fi
+
 export AWG_WEBUI_RESTART_DEFER=1
 DEBIAN_FRONTEND=noninteractive bash "$TOP/awg-webui-bootstrap.sh" --update-files-only --install-deps
 rc=$?

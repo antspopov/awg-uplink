@@ -181,6 +181,16 @@ def _run(cmd: list[str], timeout: float = 2.5) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
+_DEV_VERSION_RE = re.compile(
+    r"^v?(\d+)\.(\d+)\.(\d+)-dev(?:[.\s+-]+([0-9a-f]+))?$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_version_string(s: str) -> str:
+    return " ".join((s or "").strip().lower().lstrip("v").split())
+
+
 def _semver_tuple(s: str) -> tuple[int, int, int]:
     t = (s or "").strip().lower().lstrip("v")
     if not t:
@@ -201,8 +211,64 @@ def _semver_tuple(s: str) -> tuple[int, int, int]:
     return (nums[0], nums[1], nums[2])
 
 
+def _plain_version(s: str) -> str:
+    major, minor, patch = _semver_tuple(s)
+    return f"{major}.{minor}.{patch}"
+
+
+def _parse_dev_version(s: str) -> tuple[tuple[int, int, int], str] | None:
+    """Return ((major, minor, patch), commit) for 2.0.0-dev plus an optional commit."""
+    m = _DEV_VERSION_RE.match(_normalize_version_string(s))
+    if not m:
+        return None
+    return ((int(m.group(1)), int(m.group(2)), int(m.group(3))), (m.group(4) or "").lower())
+
+
+def _is_dev_version(s: str) -> bool:
+    return _parse_dev_version(s) is not None
+
+
+def _short_commit(sha: str) -> str:
+    hex_only = re.sub(r"[^0-9a-fA-F]", "", sha or "")
+    return hex_only[:7].lower()
+
+
+def _format_dev_version(version: str, commit: str) -> str:
+    base = _plain_version(version)
+    short = _short_commit(commit)
+    if short:
+        return f"{base}-dev {short}"
+    return f"{base}-dev"
+
+
+def _version_strings_equal(a: str, b: str) -> bool:
+    na, nb = _normalize_version_string(a), _normalize_version_string(b)
+    if na == nb:
+        return True
+    pa, pb = _parse_dev_version(a), _parse_dev_version(b)
+    if not pa or not pb or pa[0] != pb[0]:
+        return False
+    ca, cb = pa[1], pb[1]
+    if not ca and not cb:
+        return True
+    if ca and cb and (ca.startswith(cb) or cb.startswith(ca)):
+        return True
+    return False
+
+
 def _semver_gt(a: str, b: str) -> bool:
-    return _semver_tuple(a) > _semver_tuple(b)
+    """True when version a should be treated as newer than version b.
+
+    Plain major.minor.patch stays the release compare. A same-number
+    2.0.0-dev plus commit is newer than plain 2.0.0, and a different
+    commit on that same dev line is newer when the strings differ.
+    """
+    ta, tb = _semver_tuple(a), _semver_tuple(b)
+    if ta != tb:
+        return ta > tb
+    if _version_strings_equal(a, b):
+        return False
+    return _is_dev_version(a) or _is_dev_version(b)
 
 
 def _fetch_remote_version(repo: str, branch: str) -> str:
@@ -234,7 +300,26 @@ def _fetch_remote_version(repo: str, branch: str) -> str:
     for v in found[1:]:
         if _semver_gt(v, best):
             best = v
+        elif not _semver_gt(best, v) and not _version_strings_equal(v, best):
+            # Same numeric line: prefer the later source (Contents API).
+            best = v
+    if (branch or "").strip().lower() == "dev" or _is_dev_version(best):
+        return _format_dev_version(best, _fetch_branch_commit(repo, branch))
     return best
+
+
+def _fetch_branch_commit(repo: str, branch: str) -> str:
+    br_q = urllib.parse.quote(branch, safe="")
+    try:
+        data = _http_get_json(
+            f"https://api.github.com/repos/{repo}/commits/{br_q}",
+            timeout=12.0,
+        )
+        if isinstance(data, dict):
+            return str(data.get("sha") or "").strip()
+    except Exception:
+        pass
+    return ""
 
 
 def _http_get_text(url: str, timeout: float = 8.0) -> str:
@@ -313,13 +398,13 @@ def _parse_changelog_range(text: str, current: str, latest: str) -> str:
     for ver, body in _split_changelog_sections(text):
         if not ver or not body:
             continue
-        if cur and not _semver_gt(ver, cur):
+        if cur and not (_semver_tuple(ver) > _semver_tuple(cur)):
             continue
-        if _semver_gt(ver, lat):
+        if _semver_tuple(ver) > _semver_tuple(lat):
             continue
         picked.append((_semver_tuple(ver), ver, body))
     if not picked:
-        return _parse_changelog_section(text, lat)
+        return _parse_changelog_section(text, lat) or _parse_changelog_section(text, _plain_version(lat))
     picked.sort(key=lambda x: x[0], reverse=True)
     blocks = [f"## {ver}\n{body}" for _, ver, body in picked]
     return "\n\n".join(blocks).strip()
@@ -374,7 +459,7 @@ def _read_text(path: str, default: str = "") -> str:
 
 
 def _read_installed_app_version() -> str:
-    """Single-line semver from /opt/awg-uplink/VERSION (next to webui/)."""
+    """Single-line version from /opt/awg-uplink/VERSION (next to webui/)."""
     p = Path(__file__).resolve().parent.parent / "VERSION"
     raw = _read_text(str(p), "").strip()
     if raw:
@@ -4048,6 +4133,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         self._set_update_last_error("")
         with _UPDATE_CHECK_LOCK:
             _UPDATE_CHECK_CACHE.clear()
+        latest = str(info.get("update_latest_version") or "").strip()
+        if latest:
+            try:
+                ver_path = Path(__file__).resolve().parent.parent / "VERSION"
+                _write_text(str(ver_path), latest + "\n")
+            except Exception:
+                pass
         nv = self._read_local_version()
         return {"ok": True, "repo": repo, "branch": branch, "installed_version": nv}
 
