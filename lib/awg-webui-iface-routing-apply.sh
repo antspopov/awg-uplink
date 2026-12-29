@@ -24,6 +24,12 @@ INGRESS_REPLY_MARK_PRIO=${INGRESS_REPLY_MARK_PRIO:-70}
 
 log() { echo "[awg-webui-iface] $*"; }
 
+# netplan apply and networkd-dispatcher can re-enter apply while the oneshot
+# unit is also restarting. Serialize so ip rules are not half-written.
+mkdir -p /run/lock
+exec 9>/run/lock/awg-webui-iface-routing.lock
+flock 9
+
 usage() {
   echo "Usage: $0 apply|remove" >&2
   exit 1

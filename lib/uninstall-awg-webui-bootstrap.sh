@@ -188,6 +188,7 @@ remove_unit_files
 log "удаление /usr/local/sbin (скрипты bootstrap)"
 rm -f -- \
 	/usr/local/sbin/awg-webui-iface-routing-apply.sh \
+	/etc/networkd-dispatcher/routable.d/50-awg-webui-ifaces \
 	/usr/local/sbin/awg-uplink-geo-ip-refresh.py \
 	/usr/local/sbin/awg-uplink-geo-domain-refresh.py \
 	/usr/local/sbin/awg-uplink-mihomo-apply.py \

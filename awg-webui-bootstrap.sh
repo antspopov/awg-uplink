@@ -110,6 +110,26 @@ post_update_refresh_services() {
   if [[ -x /usr/local/sbin/awg-uplink-mihomo-apply.py ]]; then
     python3 /usr/local/sbin/awg-uplink-mihomo-apply.py || log "mihomo apply: предупреждение"
   fi
+  install_awg_webui_ifaces_networkd_hook
+}
+
+# netplan apply reconfigures systemd-networkd and drops ip rules that live
+# outside netplan. awg-webui-ifaces is RemainAfterExit, so this hook puts the
+# policy rules back when a link becomes routable. The dispatcher unit stays
+# inactive until at least one hook file exists.
+install_awg_webui_ifaces_networkd_hook() {
+  local src="$LIB_SRC/awg-webui-ifaces-networkd.sh"
+  local dst=/etc/networkd-dispatcher/routable.d/50-awg-webui-ifaces
+  [[ -f "$src" ]] || die "missing $src"
+  install -d -m 755 /etc/networkd-dispatcher/routable.d
+  install -m 755 "$src" "$dst"
+  if ! systemctl cat networkd-dispatcher.service &>/dev/null; then
+    log "networkd-dispatcher не установлен: после netplan apply policy routing ingress сам не восстановится"
+    return 0
+  fi
+  systemctl daemon-reload
+  systemctl enable networkd-dispatcher.service >/dev/null 2>&1 || true
+  systemctl restart networkd-dispatcher.service >/dev/null 2>&1 || log "networkd-dispatcher: не удалось запустить"
 }
 
 # ubuntu-fan (и аналоги) подключают bind-interfaces; наш zzz-awg-uplink-base.conf задаёт bind-dynamic → dnsmasq падает.
@@ -739,6 +759,7 @@ Usage: $0 [--no-start] [--update-files-only [--install-deps]] [--uninstall]
 Installs AWG Web UI runtime:
   - app files to $APP_DIR
   - iface routing script to /usr/local/sbin/awg-webui-iface-routing-apply.sh
+  - networkd-dispatcher hook that restores iface policy routing after netplan apply
   - systemd units: $WEBUI_SERVICE, $IFACE_SERVICE
   - config dir: $CFG_DIR
   - env file: $CFG_DIR/webui.env
@@ -788,6 +809,7 @@ if [[ $UNINSTALL -eq 1 ]]; then
 fi
 [[ -d "$WEBUI_SRC" ]] || die "missing $WEBUI_SRC"
 [[ -f "$LIB_SRC/awg-webui-iface-routing-apply.sh" ]] || die "missing iface script in lib/"
+[[ -f "$LIB_SRC/awg-webui-ifaces-networkd.sh" ]] || die "missing networkd reapply script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-geo-ip-refresh.py" ]] || die "missing geo ip refresh script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-geo-domain-refresh.py" ]] || die "missing geo domain refresh script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-mihomo-apply.py" ]] || die "missing mihomo apply script in lib/"
@@ -823,7 +845,7 @@ fi
 if [[ $UPDATE_FILES_ONLY -eq 0 || $INSTALL_DEPS_ON_UPDATE -eq 1 ]] && command -v apt-get >/dev/null 2>&1; then
   log "Installing dependencies (python3, iproute2, netplan.io, nftables, ufw, dnsmasq, dnscrypt-proxy, curl, minisign, openssl, nginx, certbot, build-essential)..."
   DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y python3 iproute2 netplan.io nftables ufw dnsmasq dnscrypt-proxy curl minisign openssl nginx certbot python3-certbot-nginx build-essential gcc g++ make libc6-dev gpg >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y python3 iproute2 netplan.io nftables ufw dnsmasq dnscrypt-proxy curl minisign openssl nginx certbot python3-certbot-nginx build-essential gcc g++ make libc6-dev gpg networkd-dispatcher >/dev/null
   dnsmasq_quarantine_bind_interfaces_snippets
 fi
 
@@ -846,6 +868,7 @@ install -m 755 "$ROOTDIR/awg-webui-bootstrap.sh" "$APP_ROOT/awg-webui-bootstrap.
 
 log "Installing runtime source files..."
 install -m 755 "$LIB_SRC/awg-webui-iface-routing-apply.sh" "$APP_ROOT/lib/awg-webui-iface-routing-apply.sh"
+install -m 755 "$LIB_SRC/awg-webui-ifaces-networkd.sh" "$APP_ROOT/lib/awg-webui-ifaces-networkd.sh"
 install -m 755 "$LIB_SRC/awg-uplink-geo-ip-refresh.py" "$APP_ROOT/lib/awg-uplink-geo-ip-refresh.py"
 install -m 755 "$LIB_SRC/awg-uplink-geo-domain-refresh.py" "$APP_ROOT/lib/awg-uplink-geo-domain-refresh.py"
 install -m 755 "$LIB_SRC/awg-uplink-mihomo-apply.py" "$APP_ROOT/lib/awg-uplink-mihomo-apply.py"
@@ -876,6 +899,7 @@ install -m 644 "$SYSTEMD_SRC/dnscrypt-proxy.service" "$APP_ROOT/systemd/dnscrypt
 
 log "Installing routing apply script..."
 install -m 755 "$LIB_SRC/awg-webui-iface-routing-apply.sh" /usr/local/sbin/awg-webui-iface-routing-apply.sh
+install_awg_webui_ifaces_networkd_hook
 install -m 755 "$LIB_SRC/awg-uplink-geo-ip-refresh.py" /usr/local/sbin/awg-uplink-geo-ip-refresh.py
 install -m 755 "$LIB_SRC/awg-uplink-geo-domain-refresh.py" /usr/local/sbin/awg-uplink-geo-domain-refresh.py
 install -m 755 "$LIB_SRC/awg-uplink-mihomo-apply.py" /usr/local/sbin/awg-uplink-mihomo-apply.py

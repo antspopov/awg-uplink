@@ -2660,6 +2660,15 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         shutil.copyfile(str(script_src), script_dst)
         os.chmod(script_dst, 0o755)
         shutil.copyfile(str(unit_src), unit_dst)
+        hook_src = root / "lib" / "awg-webui-ifaces-networkd.sh"
+        if hook_src.exists():
+            hook_dir = Path("/etc/networkd-dispatcher/routable.d")
+            hook_dir.mkdir(parents=True, exist_ok=True)
+            hook_dst = str(hook_dir / "50-awg-webui-ifaces")
+            shutil.copyfile(str(hook_src), hook_dst)
+            os.chmod(hook_dst, 0o755)
+            _run(["systemctl", "daemon-reload"], timeout=3.0)
+            _run(["systemctl", "enable", "--now", "networkd-dispatcher.service"], timeout=10.0)
         geo_ip_script_src = str(root / "lib" / "awg-uplink-geo-ip-refresh.py")
         geo_ip_script_dst = "/usr/local/sbin/awg-uplink-geo-ip-refresh.py"
         geo_ip_service_src = str(root / "systemd" / "awg-uplink-geo-ip-refresh.service")
@@ -2769,7 +2778,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         self._apply_tunnels_runtime()
         _run(["systemctl", "daemon-reload"], timeout=3.0)
         _run(["systemctl", "enable", "awg-webui-ifaces.service"], timeout=3.0)
-        rc, out, err = _run(["systemctl", "restart", "awg-webui-ifaces.service"], timeout=5.0)
+        rc, out, err = _run(["systemctl", "restart", "awg-webui-ifaces.service"], timeout=30.0)
         if rc != 0:
             msg = (err or out or "failed to restart awg-webui-ifaces.service").strip()
             self._notify_service_start_error("awg-webui-ifaces.service", msg)
