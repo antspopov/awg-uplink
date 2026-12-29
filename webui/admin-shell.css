@@ -664,22 +664,21 @@ select:disabled option {
     top: auto;
     z-index: 30;
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
     min-height: 0;
-    overflow-x: auto;
+    overflow: visible;
     padding: 10px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
     background: #f3ebe1;
-    -webkit-overflow-scrolling: touch;
   }
 
   .admin-nav__btn {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
     color: var(--text);
     white-space: nowrap;
-    padding: 8px 12px;
+    padding: 8px 10px;
     background: var(--cream);
     border: 1px solid var(--line);
   }
