@@ -93,17 +93,29 @@ def cache_name(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:20] + ".lst"
 
 
+_CIDR_RE = re.compile(r"^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$")
+_IPV4_RE = re.compile(
+    r"^(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+    r"(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$"
+)
+
+
 def normalize_cidrs(text: str) -> list[str]:
+    """Keep IPv4 CIDRs. A bare IPv4 address is stored as that address/32."""
     out: list[str] = []
     seen: set[str] = set()
     for raw in (text or "").splitlines():
         line = raw.split("#", 1)[0].strip()
-        if not re.match(r"^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$", line):
+        if _CIDR_RE.match(line):
+            item = line
+        elif _IPV4_RE.match(line):
+            item = line + "/32"
+        else:
             continue
-        if line in seen:
+        if item in seen:
             continue
-        seen.add(line)
-        out.append(line)
+        seen.add(item)
+        out.append(item)
     return out
 
 
@@ -677,6 +689,27 @@ def self_test() -> None:
     assert 'iifname "amn0" return' not in prerouting
     assert 'iifname "amn0" meta l4proto' not in prerouting
     assert catch_all in prerouting
+    # Manual include/exclude: a bare IPv4 is one host. Domain, URL, and IPv6 stay out.
+    assert normalize_cidrs("34.160.111.145\n") == ["34.160.111.145/32"]
+    assert normalize_cidrs("198.51.100.0/24\n198.51.100.10/32\n") == [
+        "198.51.100.0/24",
+        "198.51.100.10/32",
+    ]
+    assert normalize_cidrs("34.160.111.145\n34.160.111.145/32\n") == ["34.160.111.145/32"]
+    assert normalize_cidrs(
+        "ipinfo.io\nhttps://ipinfo.io/json\n2001:db8::1\n2001:db8::1/128\n256.1.1.1\n"
+    ) == []
+    built = build_lists(
+        {
+            "lists": {
+                "ipInclude": "34.160.111.145\nipinfo.io\n",
+                "ipExclude": "203.0.113.8\n",
+            }
+        }
+    )
+    assert "34.160.111.145/32" in built["ip_include"]
+    assert "ipinfo.io" not in built["ip_include"]
+    assert built["ip_exclude"] == ["203.0.113.8/32"]
     tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"awg-tproxy-sysctl-{os.getpid()}"
     try:
         for name in ("all", "default", "lo", "amn0"):

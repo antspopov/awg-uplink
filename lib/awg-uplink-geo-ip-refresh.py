@@ -102,19 +102,31 @@ def write_json(path: Path, data: dict):
     os.replace(tmp, path)
 
 
+_CIDR_RE = re.compile(r"^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$")
+_IPV4_RE = re.compile(
+    r"^(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])"
+    r"(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$"
+)
+
+
 def normalize_cidrs(text: str) -> list[str]:
+    """Keep IPv4 CIDRs. A bare IPv4 address is stored as that address/32."""
     out: list[str] = []
     seen: set[str] = set()
     for raw in (text or "").splitlines():
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        if not re.match(r"^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$", line):
+        if _CIDR_RE.match(line):
+            item = line
+        elif _IPV4_RE.match(line):
+            item = line + "/32"
+        else:
             continue
-        if line in seen:
+        if item in seen:
             continue
-        seen.add(line)
-        out.append(line)
+        seen.add(item)
+        out.append(item)
     return out
 
 
@@ -490,5 +502,15 @@ def main():
     apply_mihomo_runtime()
 
 
+def self_test() -> None:
+    assert normalize_cidrs("34.160.111.145\n") == ["34.160.111.145/32"]
+    assert normalize_cidrs("198.51.100.0/24\n") == ["198.51.100.0/24"]
+    assert normalize_cidrs("ipinfo.io\nhttps://ipinfo.io\n2001:db8::1\n") == []
+    print("self-test ok")
+
+
 if __name__ == "__main__":
-    main()
+    if "--self-test" in sys.argv:
+        self_test()
+    else:
+        main()
