@@ -485,21 +485,10 @@ def _valid_host(value: str) -> bool:
 def share_endpoint() -> tuple[str, int]:
     host = ""
     mod = _clients_module()
-    if mod is not None and hasattr(mod, "admin_ssh_host"):
+    if mod is not None and hasattr(mod, "client_facing_host"):
+        host = str(mod.client_facing_host() or "").strip()
+    elif mod is not None and hasattr(mod, "admin_ssh_host"):
         host = str(mod.admin_ssh_host() or "").strip()
-    if not host:
-        path = cfg_dir() / "interfaces.json"
-        try:
-            obj = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            obj = {}
-        if isinstance(obj, dict):
-            explicit = str(obj.get("amnezia_ssh_host") or "").strip()
-            public_ingress = str(obj.get("public_ingress_ip") or "").strip()
-            if explicit and _valid_host(explicit) and not _private_or_cgnat(explicit):
-                host = explicit
-            elif public_ingress and _valid_host(public_ingress) and not _private_or_cgnat(public_ingress):
-                host = public_ingress
     return host, ssh_port()
 
 
@@ -869,10 +858,14 @@ def self_test() -> None:
                 {
                     "egress_ip": "192.168.0.109",
                     "ingress_ip": "192.168.0.84",
-                    "public_ingress_ip": "168.222.192.214",
-                    "amnezia_ssh_host": "95.163.227.33",
+                    "egress_dev": "eth0",
+                    "ingress_dev": "eth1",
                 }
             ),
+            encoding="utf-8",
+        )
+        (tmp / "access.json").write_text(
+            json.dumps({"public_ip": "168.222.192.214", "domain": "docs.bfslab.ru"}),
             encoding="utf-8",
         )
         (tmp / "webui.env").write_text(
@@ -880,7 +873,7 @@ def self_test() -> None:
             encoding="utf-8",
         )
         host, _port = share_endpoint()
-        assert host == "95.163.227.33"
+        assert host == "docs.bfslab.ru"
         (tmp / "amnezia-admins.json").write_text(
             json.dumps(
                 {
@@ -894,8 +887,15 @@ def self_test() -> None:
         )
         listed = list_admins()
         assert [row["id"] for row in listed["admins"]] == ["a1"]
-        assert listed["host"] == "95.163.227.33"
-        assert listed["admins"][0]["host"] == "95.163.227.33"
+        assert listed["host"] == "docs.bfslab.ru"
+        assert listed["admins"][0]["host"] == "docs.bfslab.ru"
+        (tmp / "access.json").write_text(
+            json.dumps({"public_ip": "168.222.192.214", "domain": ""}),
+            encoding="utf-8",
+        )
+        listed = list_admins()
+        assert listed["host"] == "168.222.192.214"
+        assert listed["admins"][0]["host"] == "168.222.192.214"
     finally:
         if old_cfg is None:
             os.environ.pop("AWG_WEBUI_CFG_DIR", None)

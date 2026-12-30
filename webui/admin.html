@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261230-1" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261230-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-2" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261230-2" />
   </head>
   <body>
     <div class="app">
@@ -52,6 +52,7 @@
         <nav class="admin-nav" id="adminNav" aria-label="Разделы панели">
           <button type="button" class="admin-nav__btn is-active" data-screen="overview">Обзор</button>
           <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы</button>
+          <button type="button" class="admin-nav__btn" data-screen="access" data-gated="1">Доступ</button>
           <button type="button" class="admin-nav__btn" data-screen="amnezia" data-gated="1">AmneziaVPN</button>
           <button type="button" class="admin-nav__btn" data-screen="tunnels" data-gated="1">Туннели</button>
           <button type="button" class="admin-nav__btn" data-screen="routing" data-gated="1">Маршрутизация</button>
@@ -292,33 +293,6 @@
           <div class="interface-fw-outer">
             <div class="card interface-fw-card">
               <div class="card-head">
-                <div class="card-title">Публичный вход и SSH</div>
-              </div>
-              <p class="help">
-                Адрес на сетевой карте может быть частным. В конфиги AmneziaVPN попадает домен Let's Encrypt,
-                иначе публичный адрес входа. Частные и CGNAT-адреса туда не пишутся.
-              </p>
-              <div class="row">
-                <div class="field">
-                  <label for="publicIngressIp">Публичный адрес входа (IPv4)</label>
-                  <input id="publicIngressIp" type="text" placeholder="например: 203.0.113.10" />
-                  <div class="help">Нужен, если на NIC лежит частный адрес, а VPN приходит на публичный NAT.</div>
-                </div>
-                <div class="field">
-                  <label for="amneziaSshHost">Хост SSH для администраторов AmneziaVPN</label>
-                  <input id="amneziaSshHost" type="text" placeholder="IP или имя, где отвечает SSH" />
-                  <div class="help">
-                    Если SSH отвечает не на домене и не на публичном входе, укажите этот хост.
-                    Пустое поле берёт то же правило, что и пользовательский Endpoint.
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="interface-fw-outer">
-            <div class="card interface-fw-card">
-              <div class="card-head">
                 <div class="card-title">Файрвол и порты</div>
                 <div class="iface-fw-head-toggle">
                   <span class="iface-fw-toggle-text" id="ifaceFwToggleLabel">Включить файрвол</span>
@@ -361,6 +335,66 @@
           </div>
 
           <div id="ifaceConfigGate" class="iface-config-gate">
+          <div class="admin-screen" data-screen="access" id="screen-access" data-gated="1">
+          <div class="panel-head">
+            <h2>Конфигурация доступа</h2>
+            <div class="hint">
+              Публичный IP и домен для входящих подключений. Egress используется только для исходящего трафика:
+              если задан отдельный ingress, входящие соединения на egress не направляются.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Публичный адрес и домен</div>
+              <div class="status" id="accessSaveStatus">
+                <span class="dot dot--unknown"></span>
+                <span class="status-text">не сохранено</span>
+              </div>
+            </div>
+            <div class="row">
+              <div class="field">
+                <label for="accessPublicIp">Публичный IP</label>
+                <input id="accessPublicIp" type="text" placeholder="например: 203.0.113.10" />
+                <div class="help">
+                  По умолчанию — адрес интерфейса ingress. Если отдельный ingress не задан, берётся адрес egress.
+                  Если на карте частный адрес, укажите публичный NAT-адрес входа.
+                </div>
+              </div>
+              <div class="field">
+                <label for="accessDomain">Домен</label>
+                <input id="accessDomain" type="text" placeholder="например: panel.example.com" />
+                <div class="help">
+                  Если домен задан, он подставляется везде, где клиенту нужен хост. Иначе используется публичный IP.
+                  Сохранение с доменом выпускает сертификат Let's Encrypt.
+                </div>
+              </div>
+            </div>
+            <div class="mt-health-row">
+              <div class="mt-health-label">Дата сохранения</div>
+              <div class="mt-health-value" id="accessSavedAt">—</div>
+            </div>
+            <div class="mt-health-row">
+              <div class="mt-health-label">Сертификат</div>
+              <div class="mt-health-value" id="accessCertStatus">—</div>
+            </div>
+            <div class="mt-health-row">
+              <div class="mt-health-label">Срок сертификата</div>
+              <div class="mt-health-value" id="accessCertUntil">—</div>
+            </div>
+            <div class="mt-health-row">
+              <div class="mt-health-label">Хост для клиентов</div>
+              <div class="mt-health-value" id="accessClientHost">—</div>
+            </div>
+            <p class="help" id="accessSaveError"></p>
+          </div>
+
+          <div class="panel-actions">
+            <div class="actions-note">Сохранение получает сертификат и обновляет nginx, если задан домен.</div>
+            <button class="btn btn--primary" type="button" id="accessSaveBtn">Сохранить</button>
+          </div>
+          </div>
+
           <div class="admin-screen" data-screen="amnezia" id="screen-amnezia" data-gated="1">
           <div class="panel-head">
             <div class="panel-head-left">
@@ -1025,7 +1059,7 @@
           </div>
           <div class="iface-config-gate__overlay hidden" id="ifaceConfigGateOverlay">
             <div class="iface-config-gate__overlay-text">
-              Сначала заполните и сохраните «Настройка интерфейсов». До этого туннельный интерфейс, роутинг и остальные разделы недоступны.
+              Сначала заполните и сохраните «Настройка интерфейсов». До этого доступ, туннельный интерфейс, роутинг и остальные разделы недоступны.
             </div>
           </div>
           </div>
@@ -1540,7 +1574,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-1"></script>
+    <script src="./app.js?v=20261230-2"></script>
   </body>
 </html>
 

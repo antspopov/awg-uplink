@@ -2176,7 +2176,7 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
-const ADMIN_SCREENS = ["overview", "interfaces", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover", "admins"];
+const ADMIN_SCREENS = ["overview", "interfaces", "access", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover", "admins"];
 let requestedAdminScreen = "";
 
 function currentAdminScreen() {
@@ -3568,8 +3568,6 @@ async function initNetworkForm(state) {
     }
     if (cfg.ingress_ip) $("ingressIp").value = cfg.ingress_ip;
     if (typeof cfg.ingress_gw === "string") $("ingressGw").value = cfg.ingress_gw;
-    if ($("publicIngressIp")) $("publicIngressIp").value = String(cfg.public_ingress_ip || "");
-    if ($("amneziaSshHost")) $("amneziaSshHost").value = String(cfg.amnezia_ssh_host || "");
     if (!$("ingressGw").value.trim()) {
       autoFillGateway($("ingressGw"), $("ingressIp").value, ipv4MetaForDevice(ifaces, $("ingressDev").value, $("ingressIp").value));
     }
@@ -3662,6 +3660,86 @@ function refreshInterfaceStatuses(runtime) {
   }
 }
 
+function formatAccessSavedAt(ts) {
+  const n = Number(ts || 0);
+  if (!n) return "—";
+  try {
+    return new Date(n * 1000).toLocaleString("ru-RU");
+  } catch {
+    return String(ts);
+  }
+}
+
+function renderAccessConfig(cfg) {
+  const data = cfg && typeof cfg === "object" ? cfg : {};
+  const ipEl = document.getElementById("accessPublicIp");
+  const domainEl = document.getElementById("accessDomain");
+  if (ipEl && document.activeElement !== ipEl) {
+    ipEl.value = String(data.public_ip || data.public_ip_default || "");
+  }
+  if (domainEl && document.activeElement !== domainEl) {
+    domainEl.value = String(data.domain || "");
+  }
+  const savedAt = document.getElementById("accessSavedAt");
+  if (savedAt) savedAt.textContent = formatAccessSavedAt(data.saved_at);
+  const cert = document.getElementById("accessCertStatus");
+  if (cert) cert.textContent = String(data.cert_status || data.cert_kind || "—");
+  const until = document.getElementById("accessCertUntil");
+  if (until) until.textContent = String(data.cert_not_after || "—");
+  const host = document.getElementById("accessClientHost");
+  if (host) host.textContent = String(data.client_host || "—");
+  const err = document.getElementById("accessSaveError");
+  if (err) err.textContent = String(data.save_error || "");
+  const status = String(data.save_status || "");
+  if (status === "ok") {
+    setStatusById("accessSaveStatus", "dot--ok", "сохранено");
+  } else if (status === "error") {
+    setStatusById("accessSaveStatus", "dot--bad", "ошибка сохранения");
+  } else if (status === "saving") {
+    setStatusById("accessSaveStatus", "dot--warn", "сохраняется");
+  } else {
+    setStatusById("accessSaveStatus", "dot--unknown", "не сохранено");
+  }
+}
+
+async function refreshAccessPanel() {
+  try {
+    const data = await fetchJson("/api/access/config");
+    renderAccessConfig(data || {});
+  } catch (e) {
+    setStatusById("accessSaveStatus", "dot--bad", "ошибка загрузки");
+  }
+}
+
+function initAccessPanel() {
+  const btn = document.getElementById("accessSaveBtn");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const body = {
+      public_ip: (document.getElementById("accessPublicIp")?.value || "").trim(),
+      domain: (document.getElementById("accessDomain")?.value || "").trim(),
+    };
+    try {
+      btn.disabled = true;
+      setStatusById("accessSaveStatus", "dot--warn", "сохраняется");
+      const res = await withBusyOverlay(
+        body.domain ? "Сохраняем доступ и получаем сертификат…" : "Сохраняем конфигурацию доступа…",
+        async () => postJsonAwaitTask("/api/access/save", body, 5 * 60 * 1000),
+      );
+      renderAccessConfig(res || {});
+      toast("Конфигурация доступа сохранена.", "ok");
+    } catch (e) {
+      setStatusById("accessSaveStatus", "dot--bad", "ошибка сохранения");
+      const err = document.getElementById("accessSaveError");
+      if (err) err.textContent = String(e?.message || "unknown");
+      toast(`Ошибка сохранения доступа: ${e?.message || "unknown"}`, "error", 3200);
+      await refreshAccessPanel();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 function initInterfaceSave() {
   $("ifaceSaveBtn").addEventListener("click", async () => {
     const btn = $("ifaceSaveBtn");
@@ -3672,8 +3750,6 @@ function initInterfaceSave() {
       ingress_dev: $("ingressDev").value,
       ingress_ip: $("ingressIp").value,
       ingress_gw: $("ingressGw").value.trim(),
-      public_ingress_ip: $("publicIngressIp") ? $("publicIngressIp").value.trim() : "",
-      amnezia_ssh_host: $("amneziaSshHost") ? $("amneziaSshHost").value.trim() : "",
       route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
       geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
       firewall: {
@@ -3706,6 +3782,7 @@ function initInterfaceSave() {
       }
       setInterfaceConfigGateLocked(!(window.__awgState && window.__awgState.interfaceConfigReady));
       toast("Сохранено успешно. Маршрутизация применена.", "ok");
+      await refreshAccessPanel();
       if (res && res.warning) toast(String(res.warning), "warn", 5200);
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
       if (res && res.config && res.config.firewall) {
@@ -4115,8 +4192,6 @@ function initRoutingPanel(state) {
         ingress_dev: $("ingressDev").value,
         ingress_ip: $("ingressIp").value,
         ingress_gw: $("ingressGw").value.trim(),
-        public_ingress_ip: $("publicIngressIp") ? $("publicIngressIp").value.trim() : "",
-        amnezia_ssh_host: $("amneziaSshHost") ? $("amneziaSshHost").value.trim() : "",
         route_mode: "georouting",
         geo: state.geo || {},
         apply_geo_ip_refresh: true,
@@ -4421,10 +4496,12 @@ async function main() {
   initCoverPanel();
   initPanelAdmins();
   initInterfaceSave();
+  initAccessPanel();
   initNetplanEditor();
   setInterfaceConfigGateLocked(true);
 
   await initNetworkForm(state);
+  await refreshAccessPanel();
   showAdminScreen(currentAdminScreen());
   initIfaceFirewallSync(state);
   await refreshTunnelsState(state);

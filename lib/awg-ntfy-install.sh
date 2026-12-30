@@ -51,23 +51,36 @@ resolve_ntfy_public_host() {
   [[ -n "$domain" ]] || return 1
   local tls_mode="${AWG_UI_TLS_MODE:-self-signed}"
   tls_mode=$(printf '%s' "$tls_mode" | tr '[:upper:]' '[:lower:]')
-  if [[ "$tls_mode" == "letsencrypt" ]]; then
-    echo "$domain"
-    return 0
-  fi
   local ip
-  ip=$(python3 - <<'PY' "$CFG_DIR/interfaces.json"
+  ip=$(python3 - <<'PY' "$CFG_DIR/access.json" "$CFG_DIR/interfaces.json" "$domain" "$tls_mode"
 import json, sys
 from pathlib import Path
-p = Path(sys.argv[1])
-iface = {}
-if p.exists():
+
+def load(path):
+    p = Path(path)
+    if not p.exists():
+        return {}
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            iface = raw
     except Exception:
-        pass
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+access = load(sys.argv[1])
+iface = load(sys.argv[2])
+domain = str(sys.argv[3] or "").strip()
+tls_mode = str(sys.argv[4] or "").strip().lower()
+access_domain = str(access.get("domain") or "").strip()
+public_ip = str(access.get("public_ip") or "").strip()
+if access_domain:
+    print(access_domain)
+    raise SystemExit(0)
+if public_ip:
+    print(public_ip)
+    raise SystemExit(0)
+if tls_mode in ("letsencrypt", "le") and domain and domain != "wb.ru":
+    print(domain)
+    raise SystemExit(0)
 egress_ip = str(iface.get("egress_ip") or "").strip()
 ingress_ip = str(iface.get("ingress_ip") or "").strip()
 egress_dev = str(iface.get("egress_dev") or "").strip()

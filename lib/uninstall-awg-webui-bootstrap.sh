@@ -209,6 +209,7 @@ rm -f -- \
 	/usr/local/sbin/awg-uplink-amnezia-install.sh \
 	/usr/local/sbin/awg-uplink-amnezia-clients.py \
 	/usr/local/sbin/awg-uplink-amnezia-admins.py \
+	/usr/local/sbin/awg-webui-tls-apply.sh \
 	/usr/local/sbin/awg-uplink-tunnel-manage.py \
 	/usr/local/sbin/awg-webui-self-update.sh \
 	/usr/local/sbin/awg-uplink-webui-reset-admin

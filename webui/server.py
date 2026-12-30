@@ -1417,13 +1417,13 @@ def _mtproto_link_server_host(iface: dict) -> str:
     """Хост для tg:// / t.me ссылок MTProto (не public_ip из config.toml)."""
     if not isinstance(iface, dict):
         iface = {}
-    domain = _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
-    if domain and not _webui_tls_self_signed():
-        return domain
+    host = _client_facing_host(iface)
+    if host and not _is_gray_ipv4(host):
+        return host
 
-    ip = _mtproto_public_ip_from_iface(iface)
+    ip = host or _mtproto_public_ip_from_iface(iface)
     if not ip:
-        return domain
+        return host
 
     if not _is_gray_ipv4(ip):
         return ip
@@ -1431,7 +1431,9 @@ def _mtproto_link_server_host(iface: dict) -> str:
     egress_dev = str(iface.get("egress_dev", "")).strip()
     ingress_dev = str(iface.get("ingress_dev", "")).strip()
     bind_dev = ingress_dev if _iface_split_active(iface) else egress_dev
-    for dev in (bind_dev, egress_dev, ""):
+    # Incoming links stay on ingress when a separate ingress exists.
+    probe_devs = (bind_dev,) if _iface_split_active(iface) else (bind_dev, egress_dev, "")
+    for dev in probe_devs:
         ext = _fetch_external_ipv4(dev)
         if ext and not _is_gray_ipv4(ext):
             return ext
@@ -1500,6 +1502,111 @@ def _read_webui_env_value(key: str, default: str = "") -> str:
 def _webui_tls_self_signed() -> bool:
     mode = _read_webui_env_value("AWG_UI_TLS_MODE", "self-signed").strip().lower()
     return mode not in ("letsencrypt", "le")
+
+
+def _webui_cfg_path() -> Path:
+    return Path(os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui"))
+
+
+def _load_json_file(path: Path) -> dict:
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return obj if isinstance(obj, dict) else {}
+
+
+def _access_domain_ok(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or len(text) > 253 or text.startswith(".") or text.endswith("."):
+        return False
+    if _ipv4_literal_ok(text):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z0-9.-]+", text) and "." in text)
+
+
+def _default_access_public_ip(iface: dict) -> str:
+    if not isinstance(iface, dict):
+        iface = {}
+    ip = _mtproto_public_ip_from_iface(iface)
+    return ip if _ipv4_literal_ok(ip) else ""
+
+
+def _load_access_config() -> dict:
+    return _load_json_file(_webui_cfg_path() / "access.json")
+
+
+def _access_domain_value(access: dict | None = None) -> str:
+    cfg = access if isinstance(access, dict) else _load_access_config()
+    domain = str(cfg.get("domain") or "").strip()
+    if domain and _access_domain_ok(domain):
+        return domain
+    if (_webui_cfg_path() / "access.json").is_file() and "domain" in cfg:
+        return ""
+    env_domain = _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
+    if env_domain and not _webui_tls_self_signed() and _access_domain_ok(env_domain):
+        return env_domain
+    return ""
+
+
+def _access_public_ip_value(iface: dict | None = None, access: dict | None = None) -> str:
+    cfg = access if isinstance(access, dict) else _load_access_config()
+    public_ip = str(cfg.get("public_ip") or "").strip()
+    if public_ip and _ipv4_literal_ok(public_ip):
+        return public_ip
+    if not isinstance(iface, dict):
+        iface = _load_json_file(_webui_cfg_path() / "interfaces.json")
+    legacy = str(iface.get("public_ingress_ip") or "").strip()
+    if legacy and _ipv4_literal_ok(legacy):
+        return legacy
+    return _default_access_public_ip(iface)
+
+
+def _client_facing_host(iface: dict | None = None) -> str:
+    if not isinstance(iface, dict):
+        iface = _load_json_file(_webui_cfg_path() / "interfaces.json")
+    domain = _access_domain_value()
+    if domain:
+        return domain
+    public_ip = _access_public_ip_value(iface)
+    if public_ip:
+        return public_ip
+    return ""
+
+
+def _cert_live_status(domain: str, tls_mode: str) -> dict:
+    mode = str(tls_mode or "self-signed").strip().lower()
+    host = str(domain or "").strip()
+    if mode in ("letsencrypt", "le") and host:
+        cert_path = Path(f"/etc/letsencrypt/live/{host}/fullchain.pem")
+        kind = "Let's Encrypt"
+    else:
+        cert_path = Path("/etc/ssl/awg-uplink-webui/fullchain.pem")
+        kind = "самоподписанный"
+        mode = "self-signed"
+    if not cert_path.is_file():
+        return {
+            "tls_mode": mode,
+            "cert_status": "нет сертификата",
+            "cert_not_after": "",
+            "cert_kind": kind,
+        }
+    not_after = ""
+    try:
+        rc, out, _ = _run(
+            ["openssl", "x509", "-in", str(cert_path), "-noout", "-enddate"],
+            timeout=4.0,
+        )
+        if rc == 0:
+            not_after = out.strip().split("=", 1)[-1].strip()
+    except Exception:
+        not_after = ""
+    return {
+        "tls_mode": "letsencrypt" if mode in ("letsencrypt", "le") else "self-signed",
+        "cert_status": kind,
+        "cert_not_after": not_after,
+        "cert_kind": kind,
+    }
 
 
 def _ipv4_literal_ok(s: str) -> bool:
@@ -2333,6 +2440,9 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _webui_iface_json(self) -> str:
         return str(Path(self._webui_cfg_dir()) / "interfaces.json")
 
+    def _webui_access_json(self) -> str:
+        return str(Path(self._webui_cfg_dir()) / "access.json")
+
     def _webui_iface_env(self) -> str:
         return str(Path(self._webui_cfg_dir()) / "interfaces.env")
 
@@ -2468,15 +2578,16 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             pass
 
     def _ntfy_public_host(self) -> str:
-        domain = _read_webui_env_value("AWG_UI_DOMAIN", "")
-        if _webui_tls_self_signed():
-            iface = self._load_iface_config()
-            if not isinstance(iface, dict):
-                iface = {}
-            ip = _mtproto_public_ip_from_iface(iface)
-            if _ipv4_literal_ok(ip):
-                return ip
-        return domain
+        iface = self._load_iface_config()
+        if not isinstance(iface, dict):
+            iface = {}
+        host = _client_facing_host(iface)
+        if host:
+            return host
+        ip = _mtproto_public_ip_from_iface(iface)
+        if _ipv4_literal_ok(ip):
+            return ip
+        return ""
 
     def _ntfy_public_server_url(self) -> str:
         host = str(self._ntfy_public_host() or "").strip()
@@ -3353,8 +3464,167 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _store_iface_config(self, cfg: dict):
         c = dict(cfg)
         c.pop("geo", None)
+        c.pop("public_ingress_ip", None)
+        c.pop("amnezia_ssh_host", None)
         _mkdir(self._webui_cfg_dir())
         _write_text(self._webui_iface_json(), json.dumps(c, ensure_ascii=False, indent=2) + "\n")
+
+    def _set_webui_env_key(self, key: str, value: str) -> None:
+        path = Path(self._webui_cfg_dir()) / "webui.env"
+        lines: list[str] = []
+        if path.is_file():
+            lines = path.read_text(encoding="utf-8").splitlines()
+        found = False
+        out: list[str] = []
+        prefix = f"{key}="
+        for line in lines:
+            if line.strip().startswith(prefix):
+                if not found:
+                    out.append(f"{key}={value}")
+                    found = True
+                continue
+            out.append(line)
+        if not found:
+            out.append(f"{key}={value}")
+        _mkdir(self._webui_cfg_dir())
+        _write_text(str(path), "\n".join(out) + "\n")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def _store_access_config(self, cfg: dict) -> None:
+        _mkdir(self._webui_cfg_dir())
+        path = Path(self._webui_access_json())
+        _write_text(str(path), json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def _access_payload(self) -> dict:
+        iface = self._load_iface_config()
+        access = _load_access_config()
+        domain = str(access.get("domain") or "").strip()
+        if not domain:
+            domain = _access_domain_value(access)
+        public_ip = str(access.get("public_ip") or "").strip()
+        default_ip = _default_access_public_ip(iface if isinstance(iface, dict) else {})
+        if not public_ip:
+            public_ip = _access_public_ip_value(iface if isinstance(iface, dict) else {}, access)
+        tls_mode = str(access.get("tls_mode") or "").strip() or (
+            "letsencrypt" if domain and not _webui_tls_self_signed() else "self-signed"
+        )
+        live = _cert_live_status(domain, tls_mode)
+        saved_at = 0
+        try:
+            saved_at = int(access.get("saved_at") or 0)
+        except Exception:
+            saved_at = 0
+        return {
+            "public_ip": public_ip,
+            "public_ip_default": default_ip,
+            "domain": domain if _access_domain_ok(domain) else "",
+            "client_host": _client_facing_host(iface if isinstance(iface, dict) else {}),
+            "saved_at": saved_at,
+            "save_status": str(access.get("save_status") or ""),
+            "save_error": str(access.get("save_error") or ""),
+            "tls_mode": live.get("tls_mode") or tls_mode,
+            "cert_status": str(live.get("cert_status") or access.get("cert_status") or ""),
+            "cert_not_after": str(live.get("cert_not_after") or access.get("cert_not_after") or ""),
+            "cert_kind": live.get("cert_kind") or "",
+        }
+
+    def _apply_access_tls(self, domain: str) -> dict:
+        script = "/usr/local/sbin/awg-webui-tls-apply.sh"
+        if not Path(script).is_file():
+            alt = Path(__file__).resolve().parent.parent / "lib" / "awg-webui-tls-apply.sh"
+            script = str(alt) if alt.is_file() else script
+        if not Path(script).is_file():
+            raise RuntimeError("скрипт выпуска сертификата не найден")
+        if domain:
+            mode = "letsencrypt"
+            tls_domain = domain
+        else:
+            mode = "self-signed"
+            tls_domain = "wb.ru"
+        cmd = [
+            "bash",
+            script,
+            "--domain",
+            tls_domain,
+            "--mode",
+            mode,
+            "--mask-port",
+            str(self._mask_port()),
+            "--ntfy-port",
+            str(self._ntfy_port()),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180.0)
+        except subprocess.TimeoutExpired as ex:
+            raise RuntimeError("выпуск сертификата превысил время ожидания") from ex
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "ошибка выпуска сертификата").strip()
+            raise RuntimeError(err.splitlines()[-1] if err else "ошибка выпуска сертификата")
+        self._set_webui_env_key("AWG_UI_DOMAIN", tls_domain)
+        self._set_webui_env_key("AWG_UI_TLS_MODE", mode)
+        return _cert_live_status(domain, mode)
+
+    def _op_access_save(self, body: dict) -> dict:
+        if not isinstance(body, dict):
+            raise RuntimeError("invalid body")
+        public_ip = str(body.get("public_ip", "")).strip()
+        domain = str(body.get("domain", "")).strip()
+        iface = self._load_iface_config()
+        if not public_ip:
+            public_ip = _default_access_public_ip(iface if isinstance(iface, dict) else {})
+        if not public_ip or not _ipv4_literal_ok(public_ip):
+            raise RuntimeError("укажите публичный IPv4")
+        if domain and not _access_domain_ok(domain):
+            raise RuntimeError("некорректный домен")
+        prev = _load_access_config()
+        now = int(time.time())
+        draft = {
+            "public_ip": public_ip,
+            "domain": domain,
+            "saved_at": now,
+            "save_status": "saving",
+            "save_error": "",
+            "tls_mode": str(prev.get("tls_mode") or "self-signed"),
+            "cert_status": str(prev.get("cert_status") or ""),
+            "cert_not_after": str(prev.get("cert_not_after") or ""),
+        }
+        self._store_access_config(draft)
+        try:
+            live = self._apply_access_tls(domain)
+        except Exception as ex:
+            draft["save_status"] = "error"
+            draft["save_error"] = str(ex)
+            draft["cert_status"] = "ошибка"
+            self._store_access_config(draft)
+            raise
+        draft.update(
+            {
+                "save_status": "ok",
+                "save_error": "",
+                "tls_mode": live.get("tls_mode") or ("letsencrypt" if domain else "self-signed"),
+                "cert_status": live.get("cert_status") or "",
+                "cert_not_after": live.get("cert_not_after") or "",
+            }
+        )
+        self._store_access_config(draft)
+        try:
+            self._ensure_ntfy_public_url_synced()
+        except Exception:
+            pass
+        try:
+            self._maybe_sync_mtproto_after_iface_change()
+        except Exception:
+            pass
+        payload = self._access_payload()
+        payload["ok"] = True
+        return payload
 
     def _store_geo_config(self, geo: dict):
         g = self._normalize_geo_cfg(geo)
@@ -3712,24 +3982,6 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             val = str(cfg.get(key, "")).strip()
             if val and not ip_re.match(val):
                 return False, f"invalid {key}"
-        public_ingress = str(cfg.get("public_ingress_ip", "")).strip()
-        if public_ingress:
-            if not ip_re.match(public_ingress) or not _ipv4_literal_ok(public_ingress):
-                return False, "invalid public_ingress_ip"
-            if _is_gray_ipv4(public_ingress):
-                return False, "public_ingress_ip must be a public IPv4 address"
-        ssh_host = str(cfg.get("amnezia_ssh_host", "")).strip()
-        if ssh_host:
-            try:
-                addr = ipaddress.ip_address(ssh_host)
-            except ValueError:
-                if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", ssh_host):
-                    return False, "invalid amnezia_ssh_host"
-            else:
-                if addr.version == 4 and _is_gray_ipv4(ssh_host):
-                    return False, "amnezia_ssh_host must be a public address or a host name"
-                if addr.version == 6 and (addr.is_private or addr.is_loopback or addr.is_link_local):
-                    return False, "amnezia_ssh_host must be a public address or a host name"
         return True, ""
 
     def _dev_default_gateway(self, dev: str) -> str:
@@ -4542,12 +4794,6 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "ingress_dev": str(body.get("ingress_dev", "")).strip(),
             "ingress_ip": str(body.get("ingress_ip", "")).strip(),
             "ingress_gw": str(body.get("ingress_gw", "")).strip(),
-            "public_ingress_ip": str(
-                body["public_ingress_ip"] if "public_ingress_ip" in body else prev.get("public_ingress_ip", "")
-            ).strip(),
-            "amnezia_ssh_host": str(
-                body["amnezia_ssh_host"] if "amnezia_ssh_host" in body else prev.get("amnezia_ssh_host", "")
-            ).strip(),
             "route_mode": str(body.get("route_mode", "") or "egress").strip().lower(),
             "geo": self._normalize_geo_cfg(body.get("geo", {})),
             "firewall": self._merge_iface_firewall_save(prev, body.get("firewall")),
@@ -4568,6 +4814,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         )
         self._store_geo_config(cfg.get("geo", {}))
         self._store_iface_config(cfg)
+        access = _load_access_config()
+        if not str(access.get("public_ip") or "").strip():
+            default_ip = _default_access_public_ip(cfg)
+            if default_ip:
+                access = dict(access)
+                access["public_ip"] = default_ip
+                access.setdefault("domain", str(access.get("domain") or ""))
+                self._store_access_config(access)
         self._write_iface_env(cfg)
         self._apply_iface_routing(cfg)
         self._apply_geo_ip_runtime(cfg, run_refresh_now=bool(body.get("apply_geo_ip_refresh")))
@@ -4762,7 +5016,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 new_text = _patch_mtproto_upstream_cfg(new_text, mode, egress_dev, tunnel_if)
         parsed_now = _parse_simple_toml(new_text) if new_text.strip() else {}
         censor_now = parsed_now.get("censorship", {}) if isinstance(parsed_now.get("censorship", {}), dict) else {}
-        env_domain = str(os.environ.get("AWG_UI_DOMAIN", "") or "").strip()
+        env_domain = _access_domain_value() or _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
         domain_for_mask = env_domain or str(censor_now.get("tls_domain", "") or "").strip()
         env_mask_port = str(os.environ.get("AWG_UI_MASK_PORT", "") or "").strip()
         try:
@@ -4770,7 +5024,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         except Exception:
             mask_port_for_mask = 5000
         new_text = _upsert_mtproto_censorship_cfg(new_text, domain_for_mask, mask_port_for_mask)
-        pub = _mtproto_public_ip_from_iface(iface)
+        pub = _access_public_ip_value(iface) or _mtproto_public_ip_from_iface(iface)
         mid = self._derive_middle_proxy_nat_ip(iface, mode)
         server_updates: dict[str, str] = {}
         if pub:
@@ -5074,7 +5328,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if isinstance(tunnel_sec_p, dict):
             tunnel_if_cfg = str(tunnel_sec_p.get("interface", "") or "").strip()
         effective_tunnel_iface = self._tunnel_iface_for_mtproto()
-        pub_derived = _mtproto_public_ip_from_iface(iface_rt)
+        pub_derived = _access_public_ip_value(iface_rt) or _mtproto_public_ip_from_iface(iface_rt)
         mid_raw = self._derive_middle_proxy_nat_ip(iface_rt, ui_mode)
         mid_derived = mid_raw if _ipv4_literal_ok(mid_raw) else ""
 
@@ -5191,6 +5445,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
             return self._api_net_ifaces()
+
+        if sp == "/api/access/config":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._send_json(200, self._access_payload())
 
         if sp == "/api/net/routing-config":
             if self._auth_enabled and not self._session_user():
@@ -5485,6 +5744,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(_json_bytes({"ok": True}))
             return
+
+        if sp == "/api/access/save":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            task_id = self._start_async_op("access-save", lambda: self._op_access_save(body))
+            return self._send_json(202, {"ok": True, "task_id": task_id})
 
         if sp == "/api/net/routing/save":
             if self._auth_enabled and not self._session_user():

@@ -72,7 +72,7 @@ sudo ./awg-webui-bootstrap.sh
 - настроит **DNS** (в т.ч. отключение stub listener **systemd-resolved** в пользу локального резолвера, см. комментарии в скрипте);
 - включит и запустит связанные **systemd**-сервисы и таймеры;
 - поставит **AmneziaVPN** и **AmneziaDNS**, если этих контейнеров ещё нет; уже существующие контейнеры оставит как есть;
-- проведёт **интерактивный мастер**: профиль HTTPS (Web UI + MaskingTLS MTProto), домен, логин/пароль Web UI, при необходимости — **Let's Encrypt**;
+- поставит сервис **без дополнительных вопросов**: самоподписанный HTTPS, логин `admin` и сгенерированный пароль. Домен и сертификат Let's Encrypt задаются позже в панели, в разделе **Доступ**;
 - настроит **nginx** как reverse proxy к локальному Python-серверу и перезапустит nginx.
 
 Опции скрипта (кратко):
@@ -104,10 +104,10 @@ sudo ./awg-webui-bootstrap.sh --uninstall
 
 ## После установки
 
-1. **URL входа** — в конце мастера выводится сводка: режим HTTPS, **логин/пароль**, список URL по интерфейсам (часто `https://<ip>:<mask_port>` при самоподписанном сертификате). При **Let's Encrypt** основной адрес вида `https://<ваш-домен>:<mask_port>`.
+1. **URL входа** — в конце установки печатаются URL входа, команды для логов и пароль первого администратора.
 2. Откройте ссылку в браузере → **обложка сайта** (без признаков панели) → кнопка **Войти** → страница входа с названием, favicon и заголовком обложки → дайджест-аутентификация (challenge-response), далее **cookie-сессия**. HTML обложки, название сайта, favicon и заголовок вкладки меняются на экране **Сайт**. Учётные записи панели — на экране **Администраторы**.
 3. Сервис веб-интерфейса: **`awg-uplink-webui.service`** (слушает `127.0.0.1` и порт из `webui.env`, наружу — **nginx**).
-4. Первый шаг в UI: заполнить и **сохранить** блок **«Настройка интерфейсов»** — до этого остальные разделы (туннель, роутинг, DNS, MTProto и т.д.) **заблокированы** подсказкой-оверлеем.
+4. Первый шаг в UI: заполнить и **сохранить** блок **«Настройка интерфейсов»** — до этого остальные разделы (доступ, туннель, роутинг, DNS, MTProto и т.д.) **заблокированы** подсказкой-оверлеем. Затем в **«Доступ»** проверить публичный IP и при необходимости указать домен.
 
 ---
 
@@ -161,7 +161,8 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 | `/opt/awg-uplink/webui/` | Статика и `server.py` |
 | `/etc/awg-uplink-webui/webui.env` | Параметры сервера UI: хост, порт, `AWG_WEBUI_BASE_PATH`, домен и режим TLS для MTProto/Web, `AWG_UI_MASK_PORT` и др. При первом запуске `AWG_UI_USER` / `AWG_UI_PASS` переносятся в хешированное хранилище, после чего `AWG_UI_PASS` из файла убирается. |
 | `/etc/awg-uplink-webui/admins.json` | Администраторы панели: логин, scrypt-хеш пароля и HA1 для digest-входа. Права `0600`. |
-| `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress, режим маршрутизации, публичный адрес входа и хост SSH для администраторов AmneziaVPN |
+| `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress и режим маршрутизации |
+| `/etc/awg-uplink-webui/access.json` | Публичный IP и домен для входящих подключений, статус сохранения и сертификата |
 | `/etc/awg-uplink-webui/tunnels.json` | Два туннеля (вкл/выкл), failover, список ping-целей |
 | `/etc/awg-uplink-webui/georouting.json` | Режимы georouting, списки, целевой интерфейс |
 | `/etc/awg-uplink-webui/dns.json` | DNS upstream, dnscrypt, брандмауэр по портам, опции AmneziaDNS |
@@ -185,12 +186,18 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 
 - **Egress** — основной выход в интернет: интерфейс, IPv4-адрес, шлюз, разрешённые **входящие TCP** на этом интерфейсе (например SSH). Шлюз может быть вне подсети адреса: для `/32` и `/31` панель сохраняет такой шлюз и ставит маршрут `via` с `onlink`.
 - **Ingress** — отдельный вход, если есть второй публичный IP/интерфейс; иначе роль ingress может совпасть с egress (подсказки в форме).
-- **Публичный вход и SSH** — публичный IPv4, куда приходит VPN, если на карте частный адрес, и хост SSH для конфигов администраторов AmneziaVPN, если SSH отвечает не на домене и не на этом входе. В клиентские конфиги не пишутся RFC1918 и CGNAT.
 - **Файрвол панели** — переключатель «включить» (по умолчанию включён): правила применяются **после первого сохранения** настроек интерфейсов (нужен `EGRESS_DEV`). При установленном **ufw** скрипт выполняет **`ufw --force enable`** и добавляет только правила с меткой **`awg-web-ui-fw`**. Порты **80**, **443** и masking Web UI (**5000** по умолчанию, `AWG_UI_MASK_PORT`) **всегда открыты** на **ingress** (если он отделён от egress) или на **egress**, если ingress совпадает с egress — их нельзя убрать в форме. Дополнительные TCP-порты (например SSH) задаются вручную. Входящий трафик режется на **egress**, **ingress** (если split) и **awg-uplink**; на docker/amn/veth — **`allow in`**, чтобы не ломать DNS. При выключенном переключателе — снятие помеченных правил, **`ufw --force disable`**. Без **ufw** — те же ограничения через **nft** (`awg_webui_fw`). **Georouting и DNS-transport-lock** — отдельные nft-таблицы.
 - Кнопка **«Сохранить»** — записывает конфигурацию и запускает применение маршрутизации на стороне сервера.
 - **Edit netplan** — просмотр/редактирование netplan (для опытных пользователей). Сохранение и `netplan apply` сбрасывают правила policy routing; bootstrap ставит hook `networkd-dispatcher`, который снова применяет маршрутизацию ingress.
 
 Пока egress (и при необходимости логика гейта) не удовлетворяют проверке готовности, **остальная панель** остаётся недоступной — это сделано специально, чтобы не строить маршрутизацию и VPN «в пустоту».
+
+### Доступ
+
+- Раздел **«Доступ»** / **«Конфигурация доступа»**: публичный IP и домен для входящих подключений.
+- Публичный IP по умолчанию — адрес интерфейса ingress. Если отдельный ingress не задан, берётся адрес egress. Egress нужен для исходящего трафика; при отдельном ingress входящие соединения на него не направляются.
+- Если домен задан, он подставляется везде, где клиенту нужен хост. Иначе используется публичный IP.
+- Кнопка **«Сохранить»** записывает настройки и при указанном домене получает сертификат Let's Encrypt. На экране показаны статус сохранения, дата, состояние сертификата и срок.
 
 ### Туннельные интерфейсы (AmneziaWG)
 
@@ -257,7 +264,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 
 ## English summary
 
-**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via mihomo), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Panel logins are stored as hashes; extra administrators are managed in the UI. If access is lost, run `sudo awg-uplink-webui-reset-admin` on the server. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (HTTPS wizard, nginx, systemd). Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
+**AWG Split Gate** bundles routing, AmneziaWG tunneling (interface `awg-uplink`), optional georouting (IP/domain lists via mihomo), DNS (dnsmasq + dnscrypt-proxy + AmneziaDNS hooks), firewall automation, and **MTProto** lifecycle into one **browser-based** control plane. Panel logins are stored as hashes; extra administrators are managed in the UI. If access is lost, run `sudo awg-uplink-webui-reset-admin` on the server. Target OS: **Ubuntu 24.04 LTS**. The gateway runs **AmneziaWG ≥ 3.1**, which also brings up **2.0** configs (3.1 configs cannot be converted back to 2.0). Install from GitHub with **`sudo ./awg-webui-bootstrap.sh`** (unattended install, nginx, systemd). Domain and Let's Encrypt are set later in the **Access** panel. Full removal of this install: **`sudo ./awg-webui-bootstrap.sh --uninstall`** (destructive; see Russian section). The UI is served behind nginx; start configuration from **Interfaces**, then tunnel, routing, DNS, and MTProto. Session cookies can be persisted to disk so a **webui service restart** does not always log you out. See the Russian sections above for paths, flags (`--update-files-only`), and detailed panel behavior.
 
 ---
 

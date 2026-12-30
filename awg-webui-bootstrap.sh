@@ -244,14 +244,11 @@ dnsmasq_quarantine_bind_interfaces_snippets() {
 WEBUI_DOMAIN=""
 WEBUI_USER="admin"
 WEBUI_PASS=""
+WEBUI_PASS_GENERATED=0
 USE_LETSENCRYPT=0
-SELF_SIGNED_CERT_DIR="/etc/ssl/awg-uplink-webui"
-NGINX_SITE_PATH="/etc/nginx/sites-available/awg-uplink-webui.conf"
-NGINX_SITE_LINK="/etc/nginx/sites-enabled/awg-uplink-webui.conf"
 WEBUI_MASK_PORT="${AWG_UI_MASK_PORT:-5000}"
 WEBUI_NTFY_PORT="${AWG_UI_NTFY_PORT:-5001}"
-EXISTING_LE_DOMAIN=""
-LE_RENEW_SELECTED=1
+FRESH_INSTALL=1
 
 generate_password() {
   if command -v openssl >/dev/null 2>&1; then
@@ -279,303 +276,147 @@ set_env_key() {
   mv -f -- "$tmp" "$file"
 }
 
-collect_interface_urls() {
-  local urls=()
-  while IFS=' ' read -r iface ip; do
-    [[ -n "$iface" && -n "$ip" ]] || continue
-    [[ "$iface" == lo* ]] && continue
-    [[ "$iface" == docker* ]] && continue
-    [[ "$iface" == amn* ]] && continue
-    [[ "$iface" == awg* ]] && continue
-    [[ "$iface" == veth* ]] && continue
-    urls+=("https://$ip:${WEBUI_MASK_PORT}")
-  done < <(ip -o -4 addr show scope global | awk '{split($4,a,"/"); print $2, a[1]}')
-  if [[ ${#urls[@]} -eq 0 ]]; then
+read_env_file_value() {
+  local file=$1 key=$2
+  [[ -f "$file" ]] || return 0
+  awk -F= -v k="$key" '
+    $0 ~ "^[[:space:]]*" k "=" {
+      sub(/^[^=]*=/, "")
+      gsub(/^["'\'']|["'\'']$/, "")
+      print
+      exit
+    }
+  ' "$file"
+}
+
+prepare_unattended_webui_settings() {
+  local env_file="$CFG_DIR/webui.env"
+  local existing_user existing_pass existing_domain existing_tls existing_mask existing_ntfy
+  FRESH_INSTALL=1
+  if [[ -f "$env_file" || -f "$CFG_DIR/admins.json" ]]; then
+    FRESH_INSTALL=0
+  fi
+
+  existing_user=$(read_env_file_value "$env_file" "AWG_UI_USER")
+  existing_pass=$(read_env_file_value "$env_file" "AWG_UI_PASS")
+  existing_domain=$(read_env_file_value "$env_file" "AWG_UI_DOMAIN")
+  existing_tls=$(read_env_file_value "$env_file" "AWG_UI_TLS_MODE")
+  existing_mask=$(read_env_file_value "$env_file" "AWG_UI_MASK_PORT")
+  existing_ntfy=$(read_env_file_value "$env_file" "AWG_UI_NTFY_PORT")
+  existing_tls=$(printf '%s' "$existing_tls" | tr '[:upper:]' '[:lower:]')
+
+  WEBUI_USER=${existing_user:-admin}
+  WEBUI_MASK_PORT=${existing_mask:-$WEBUI_MASK_PORT}
+  WEBUI_NTFY_PORT=${existing_ntfy:-$WEBUI_NTFY_PORT}
+
+  if [[ $FRESH_INSTALL -eq 1 ]]; then
+    WEBUI_PASS=$(generate_password)
+    WEBUI_PASS_GENERATED=1
+    WEBUI_DOMAIN="wb.ru"
+    USE_LETSENCRYPT=0
     return 0
   fi
-  printf '%s\n' "${urls[@]}" | sort -u
-}
 
-prompt_install_profile() {
-  local choice
-  cat <<'EOF'
-
-Выберите профиль HTTPS для Web UI и MaskingTLS MTProto:
-  1) Реальный домен + Let's Encrypt (рекомендуется)
-  2) Подставной (fake) домен + самоподписанный сертификат
-
-Пояснения:
-  — Вариант 1: домен должен указывать на этот сервер; для выпуска Let's Encrypt порты 80 и 443 должны быть доступны из интернета.
-  — Вариант 2: в сертификате может быть любое имя для SNI — например, вымышленный хост (в т.ч. «свой» несуществующий) или публичное имя чужого сайта (например, example.com, wb.ru); браузер покажет предупреждение о недоверенном сертификате.
-EOF
-  while true; do
-    read -r -p "Введите 1 или 2 [1]: " choice
-    choice=${choice:-1}
-    case "$choice" in
-      1) USE_LETSENCRYPT=1; return 0 ;;
-      2) USE_LETSENCRYPT=0; return 0 ;;
-      *) echo "Неверный выбор. Введите 1 или 2." ;;
-    esac
-  done
-}
-
-prompt_webui_settings() {
-  local prompt_domain prompt_user prompt_pass default_domain reuse_choice
-  if [[ $USE_LETSENCRYPT -eq 1 ]]; then
-    EXISTING_LE_DOMAIN=$(detect_existing_letsencrypt_domain)
-    default_domain=${EXISTING_LE_DOMAIN:-}
-    prompt_domain="Введите ваш домен для Let's Encrypt"
-    if [[ -n "$default_domain" ]]; then
-      prompt_domain+=" [$default_domain]"
-    fi
-    prompt_domain+=": "
+  WEBUI_PASS_GENERATED=0
+  if [[ -n "$existing_pass" && "$existing_pass" != "change-me" ]]; then
+    WEBUI_PASS="$existing_pass"
   else
-    default_domain="wb.ru"
-    prompt_domain="Введите домен для самоподписанного сертификата (SNI) [wb.ru]: "
+    WEBUI_PASS=""
   fi
-
-  while true; do
-    read -r -p "$prompt_domain" WEBUI_DOMAIN
-    WEBUI_DOMAIN=${WEBUI_DOMAIN// /}
-    if [[ -z "$WEBUI_DOMAIN" && -n "$default_domain" ]]; then
-      WEBUI_DOMAIN="$default_domain"
-    fi
-    [[ -n "$WEBUI_DOMAIN" ]] && break
-    echo "Домен не может быть пустым."
-  done
-
-  if [[ $USE_LETSENCRYPT -eq 1 && -n "$EXISTING_LE_DOMAIN" && "$WEBUI_DOMAIN" == "$EXISTING_LE_DOMAIN" ]]; then
-    while true; do
-      read -r -p "Найден существующий сертификат для $EXISTING_LE_DOMAIN. Обновить/перевыпустить сейчас? [y/N]: " reuse_choice
-      reuse_choice=${reuse_choice:-N}
-      case "${reuse_choice,,}" in
-        y|yes) LE_RENEW_SELECTED=1; break ;;
-        n|no) LE_RENEW_SELECTED=0; break ;;
-        *) echo "Введите y или n." ;;
-      esac
-    done
-  fi
-
-  read -r -p "Логин для Web UI [admin]: " prompt_user
-  WEBUI_USER=${prompt_user:-admin}
-
-  read -r -s -p "Пароль для Web UI (Enter = сгенерировать): " prompt_pass
-  echo
-  if [[ -n "$prompt_pass" ]]; then
-    WEBUI_PASS="$prompt_pass"
+  if [[ "$existing_tls" == "letsencrypt" || "$existing_tls" == "le" ]] && [[ -n "$existing_domain" ]]; then
+    USE_LETSENCRYPT=1
+    WEBUI_DOMAIN="$existing_domain"
   else
-    WEBUI_PASS=$(generate_password)
-    echo "Сгенерирован пароль: $WEBUI_PASS"
+    USE_LETSENCRYPT=0
+    WEBUI_DOMAIN=${existing_domain:-wb.ru}
   fi
 }
 
-detect_existing_letsencrypt_domain() {
-  local cert_dir domain
-  cert_dir="/etc/letsencrypt/live"
-  [[ -d "$cert_dir" ]] || return 0
-  while IFS= read -r domain; do
-    [[ -n "$domain" ]] || continue
-    [[ "$domain" == "README" ]] && continue
-    if [[ -f "$cert_dir/$domain/fullchain.pem" && -f "$cert_dir/$domain/privkey.pem" ]]; then
-      echo "$domain"
-      return 0
-    fi
-  done < <(ls -1 "$cert_dir" 2>/dev/null || true)
-}
+login_url() {
+  python3 - "$CFG_DIR" "$WEBUI_MASK_PORT" "$WEBUI_DOMAIN" "$USE_LETSENCRYPT" <<'PY'
+import ipaddress, json, subprocess, sys
+from pathlib import Path
 
-write_nginx_config() {
-  local cert_path=$1
-  local key_path=$2
-  install -d -m 755 /var/www/certbot
-  cat >"$NGINX_SITE_PATH" <<EOF
-map \$http_upgrade \$connection_upgrade {
-    default upgrade;
-    ''      close;
-}
+cfg = Path(sys.argv[1])
+port = sys.argv[2]
+env_domain = (sys.argv[3] or "").strip()
+use_le = sys.argv[4] == "1"
 
-server {
-    listen 80;
-    listen [::]:80;
-    server_name $WEBUI_DOMAIN;
+def load(name):
+    path = cfg / name
+    if not path.is_file():
+        return {}
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return obj if isinstance(obj, dict) else {}
 
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-    }
-
-    location / {
-        return 301 https://\$host:${WEBUI_MASK_PORT}\$request_uri;
-    }
-}
-
-server {
-    listen ${WEBUI_MASK_PORT} ssl;
-    listen [::]:${WEBUI_MASK_PORT} ssl;
-    server_name $WEBUI_DOMAIN;
-
-    ssl_certificate $cert_path;
-    ssl_certificate_key $key_path;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
-
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
-        proxy_connect_timeout 300s;
-        proxy_send_timeout 300s;
-        proxy_read_timeout 300s;
-        send_timeout 300s;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection "upgrade";
-    }
-}
-
-server {
-    listen ${WEBUI_NTFY_PORT} ssl;
-    listen [::]:${WEBUI_NTFY_PORT} ssl;
-    server_name $WEBUI_DOMAIN;
-
-    ssl_certificate $cert_path;
-    ssl_certificate_key $key_path;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_prefer_server_ciphers off;
-
-    location / {
-        proxy_pass http://127.0.0.1:8093/;
-        proxy_http_version 1.1;
-        proxy_buffering off;
-        proxy_request_buffering off;
-        proxy_redirect off;
-        proxy_set_header Host \$http_host;
-        proxy_set_header Upgrade \$http_upgrade;
-        proxy_set_header Connection \$connection_upgrade;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
-        proxy_connect_timeout 3m;
-        proxy_send_timeout 3m;
-        proxy_read_timeout 3m;
-        client_max_body_size 0;
-    }
-}
-EOF
-  ln -sf "$NGINX_SITE_PATH" "$NGINX_SITE_LINK"
-  rm -f /etc/nginx/sites-enabled/default
-}
-
-setup_self_signed_cert() {
-  local cert_path="$SELF_SIGNED_CERT_DIR/fullchain.pem"
-  local key_path="$SELF_SIGNED_CERT_DIR/privkey.pem"
-  install -d -m 700 "$SELF_SIGNED_CERT_DIR"
-  log "Generating self-signed certificate for $WEBUI_DOMAIN..."
-  openssl req -x509 -nodes -newkey rsa:2048 \
-    -keyout "$key_path" \
-    -out "$cert_path" \
-    -days 825 \
-    -subj "/CN=$WEBUI_DOMAIN" >/dev/null 2>&1
-  chmod 600 "$key_path"
-  chmod 644 "$cert_path"
-  write_nginx_config "$cert_path" "$key_path"
-}
-
-setup_letsencrypt_cert() {
-  local cert_path="/etc/letsencrypt/live/$WEBUI_DOMAIN/fullchain.pem"
-  local key_path="/etc/letsencrypt/live/$WEBUI_DOMAIN/privkey.pem"
-  install -d -m 755 /var/www/certbot
-
-  cat >"$NGINX_SITE_PATH" <<EOF
-server {
-    listen 80;
-    listen [::]:80;
-    server_name $WEBUI_DOMAIN;
-
-    location /.well-known/acme-challenge/ {
-        root /var/www/certbot;
-    }
-
-    location / {
-        return 200 "ACME challenge endpoint ready\n";
-        add_header Content-Type text/plain;
-    }
-}
-EOF
-  ln -sf "$NGINX_SITE_PATH" "$NGINX_SITE_LINK"
-  rm -f /etc/nginx/sites-enabled/default
-
-  nginx -t >/dev/null
-  systemctl restart nginx
-
-  if [[ ! -f "$cert_path" || ! -f "$key_path" || $LE_RENEW_SELECTED -eq 1 ]]; then
-    log "Requesting Let's Encrypt certificate for $WEBUI_DOMAIN..."
-    certbot certonly --webroot -w /var/www/certbot -d "$WEBUI_DOMAIN" \
-      --non-interactive --agree-tos --register-unsafely-without-email --keep-until-expiring
-  else
-    log "Using existing Let's Encrypt certificate for $WEBUI_DOMAIN (renew skipped by user)."
-  fi
-
-  [[ -f "$cert_path" && -f "$key_path" ]] || die "Let's Encrypt certificate files not found after certbot run"
-  systemctl enable certbot.timer >/dev/null 2>&1 || true
-  systemctl start certbot.timer >/dev/null 2>&1 || true
-  write_nginx_config "$cert_path" "$key_path"
+access = load("access.json")
+domain = str(access.get("domain") or "").strip()
+public_ip = str(access.get("public_ip") or "").strip()
+if not domain and use_le and env_domain and env_domain != "wb.ru":
+    domain = env_domain
+host = domain or public_ip
+if not host:
+    try:
+        out = subprocess.check_output(["ip", "-o", "-4", "addr", "show", "scope", "global"], text=True)
+    except Exception:
+        out = ""
+    public = []
+    other = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        iface = parts[1]
+        if iface.startswith(("lo", "docker", "amn", "awg", "veth")):
+            continue
+        ip = parts[3].split("/", 1)[0]
+        try:
+            addr = ipaddress.IPv4Address(ip)
+        except Exception:
+            continue
+        if addr.is_private or addr.is_loopback or addr.is_link_local or addr in ipaddress.IPv4Network("100.64.0.0/10"):
+            other.append(ip)
+        else:
+            public.append(ip)
+    host = (public or other or [""])[0]
+if not host:
+    host = "127.0.0.1"
+print(f"https://{host}:{port}/")
+PY
 }
 
 configure_nginx_reverse_proxy() {
-  systemctl enable nginx >/dev/null 2>&1 || true
-  if [[ $USE_LETSENCRYPT -eq 1 ]]; then
-    setup_letsencrypt_cert
-  else
-    setup_self_signed_cert
+  local mode=self-signed
+  local script="$LIB_SRC/awg-webui-tls-apply.sh"
+  [[ $USE_LETSENCRYPT -eq 1 ]] && mode=letsencrypt
+  if [[ -x /usr/local/sbin/awg-webui-tls-apply.sh ]]; then
+    script=/usr/local/sbin/awg-webui-tls-apply.sh
   fi
-  nginx -t >/dev/null || die "nginx configuration test failed"
-  systemctl restart nginx
+  [[ -f "$script" ]] || die "missing TLS apply script"
+  bash "$script" --domain "$WEBUI_DOMAIN" --mode "$mode" \
+    --mask-port "$WEBUI_MASK_PORT" --ntfy-port "$WEBUI_NTFY_PORT"
 }
 
 print_final_summary() {
-  local iface_url
+  local url
+  url=$(login_url)
   echo
-  echo "${C_CYAN}${C_BOLD}================ AWG Web UI Setup Summary ================${C_RESET}"
-  echo "${C_YELLOW}HTTPS mode:${C_RESET} $( [[ $USE_LETSENCRYPT -eq 1 ]] && echo "Let's Encrypt" || echo "Self-signed certificate" )"
-  if [[ $USE_LETSENCRYPT -eq 1 ]]; then
-    echo "${C_YELLOW}${C_BOLD}Primary URL:${C_RESET} ${C_GREEN}${C_BOLD}https://$WEBUI_DOMAIN:${WEBUI_MASK_PORT}${C_RESET}"
-  fi
-  echo "${C_YELLOW}${C_BOLD}Login:${C_RESET} ${C_CYAN}${C_BOLD}$WEBUI_USER${C_RESET}"
-  echo "${C_YELLOW}${C_BOLD}Password:${C_RESET} ${C_GREEN}${C_BOLD}$WEBUI_PASS${C_RESET}"
-  if [[ -f "$CFG_DIR/notifications.json" ]]; then
-    local ntfy_url ntfy_topic
-    ntfy_url=$(python3 - <<'PY' "$CFG_DIR/notifications.json"
-import json, sys
-from pathlib import Path
-try:
-    d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    print(str(d.get("server_url") or "").strip())
-except Exception:
-    print("")
-PY
-)
-    ntfy_topic=$(python3 - <<'PY' "$CFG_DIR/notifications.json"
-import json, sys
-from pathlib import Path
-try:
-    d = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    print(str(d.get("topic") or "").strip())
-except Exception:
-    print("")
-PY
-)
-    if [[ -n "$ntfy_url" && -n "$ntfy_topic" ]]; then
-      echo
-      echo "${C_YELLOW}${C_BOLD}Push (ntfy):${C_RESET} ${C_GREEN}${ntfy_url}/${ntfy_topic}${C_RESET}"
-      echo "${C_YELLOW}Подпишитесь в приложении ntfy (Android/iOS) на этот URL или topic.${C_RESET}"
-    fi
+  echo "${C_CYAN}${C_BOLD}================ Установка AWG Split Gate ================${C_RESET}"
+  echo "${C_YELLOW}${C_BOLD}URL входа:${C_RESET} ${C_GREEN}${C_BOLD}${url}${C_RESET}"
+  echo "${C_YELLOW}${C_BOLD}Логин:${C_RESET} ${C_CYAN}${C_BOLD}${WEBUI_USER}${C_RESET}"
+  if [[ $WEBUI_PASS_GENERATED -eq 1 && -n "$WEBUI_PASS" ]]; then
+    echo "${C_YELLOW}${C_BOLD}Пароль первого администратора:${C_RESET} ${C_GREEN}${C_BOLD}${WEBUI_PASS}${C_RESET}"
+  else
+    echo "${C_YELLOW}Пароль первого администратора уже задан и здесь не повторяется.${C_RESET}"
   fi
   echo
-  echo "${C_YELLOW}Interface URLs:${C_RESET}"
-  while IFS= read -r iface_url; do
-    echo "  - ${C_GREEN}$iface_url${C_RESET}"
-  done < <(collect_interface_urls || true)
+  echo "${C_YELLOW}${C_BOLD}Логи:${C_RESET}"
+  echo "  journalctl -u awg-uplink-webui.service -n 80 --no-pager"
+  echo "  journalctl -u nginx.service -n 80 --no-pager"
+  echo "  /var/lib/awg-uplink-webui/self-update.log"
   echo "${C_CYAN}${C_BOLD}==========================================================${C_RESET}"
 }
 
@@ -859,7 +700,7 @@ Installs AWG Web UI runtime:
                 amneziawg). См. lib/uninstall-awg-webui-bootstrap.sh.
 
   --update-files-only              Обновить файлы приложения и runtime; при необходимости поднять AmneziaWG до ≥ 3.1
-                                  (конфиги туннелей 2.0 не переписываются). Без мастера HTTPS.
+                                  (конфиги туннелей 2.0 не переписываются). Без вопросов установщика.
   --update-files-only --install-deps   То же плюс apt-get install зависимостей панели (python, nginx, …)
                                   (без смены webui.env, nginx и сертификатов).
 
@@ -924,6 +765,7 @@ fi
 [[ -f "$LIB_SRC/awg-uplink-amnezia-install.sh" ]] || die "missing amnezia install script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-amnezia-clients.py" ]] || die "missing amnezia clients script in lib/"
 [[ -f "$LIB_SRC/awg-uplink-amnezia-admins.py" ]] || die "missing amnezia admins script in lib/"
+[[ -f "$LIB_SRC/awg-webui-tls-apply.sh" ]] || die "missing TLS apply script in lib/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" ]] || die "missing dns refresh unit in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" ]] || die "missing dns refresh timer in systemd/"
 [[ -f "$SYSTEMD_SRC/awg-uplink-amnezia-dns-watch.service" ]] || die "missing amnezia dns watch unit in systemd/"
@@ -932,8 +774,7 @@ fi
 [[ -f "$SYSTEMD_SRC/dnscrypt-proxy.service" ]] || die "missing dnscrypt-proxy systemd unit (awg-uplink override)"
 
 if [[ $UPDATE_FILES_ONLY -eq 0 ]]; then
-  prompt_install_profile
-  prompt_webui_settings
+  prepare_unattended_webui_settings
 fi
 
 if [[ $UPDATE_FILES_ONLY -eq 0 || $INSTALL_DEPS_ON_UPDATE -eq 1 ]] && command -v apt-get >/dev/null 2>&1; then
@@ -987,6 +828,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-notify.py" "$APP_ROOT/lib/awg-ntfy-notify.py"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" "$APP_ROOT/lib/awg-uplink-amnezia-install.sh"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" "$APP_ROOT/lib/awg-uplink-amnezia-clients.py"
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-admins.py" "$APP_ROOT/lib/awg-uplink-amnezia-admins.py"
+install -m 755 "$LIB_SRC/awg-webui-tls-apply.sh" "$APP_ROOT/lib/awg-webui-tls-apply.sh"
 install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" "$APP_ROOT/lib/awg-uplink-webui-reset-admin.py"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.service" "$APP_ROOT/systemd/awg-uplink-dns-refresh.service"
 install -m 644 "$SYSTEMD_SRC/awg-uplink-dns-refresh.timer" "$APP_ROOT/systemd/awg-uplink-dns-refresh.timer"
@@ -1016,6 +858,7 @@ install -m 755 "$LIB_SRC/awg-ntfy-notify.py" /usr/local/sbin/awg-ntfy-notify.py
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-install.sh" /usr/local/sbin/awg-uplink-amnezia-install.sh
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-clients.py" /usr/local/sbin/awg-uplink-amnezia-clients.py
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-admins.py" /usr/local/sbin/awg-uplink-amnezia-admins.py
+install -m 755 "$LIB_SRC/awg-webui-tls-apply.sh" /usr/local/sbin/awg-webui-tls-apply.sh
 install -m 755 "$LIB_SRC/awg-webui-self-update.sh" /usr/local/sbin/awg-webui-self-update.sh
 install -m 755 "$LIB_SRC/awg-uplink-webui-reset-admin.py" /usr/local/sbin/awg-uplink-webui-reset-admin
 
@@ -1142,6 +985,23 @@ EOF
   chmod 600 "$CFG_DIR/dns.json"
 fi
 
+if [[ ! -f "$CFG_DIR/access.json" ]]; then
+  log "Creating default $CFG_DIR/access.json"
+  cat >"$CFG_DIR/access.json" <<'EOF'
+{
+  "public_ip": "",
+  "domain": "",
+  "saved_at": 0,
+  "save_status": "",
+  "save_error": "",
+  "cert_status": "self-signed",
+  "cert_not_after": "",
+  "tls_mode": "self-signed"
+}
+EOF
+  chmod 600 "$CFG_DIR/access.json"
+fi
+
 if [[ ! -f "$CFG_DIR/tunnels.json" ]]; then
   log "Creating default $CFG_DIR/tunnels.json"
   cat >"$CFG_DIR/tunnels.json" <<'EOF'
@@ -1214,10 +1074,12 @@ ensure_env_key "$CFG_DIR/webui.env" "AWG_WEBUI_CFG_DIR" "/etc/awg-uplink-webui"
 set_env_key "$CFG_DIR/webui.env" "AWG_WEBUI_HOST" "127.0.0.1"
 set_env_key "$CFG_DIR/webui.env" "AWG_WEBUI_PORT" "8080"
 set_env_key "$CFG_DIR/webui.env" "AWG_WEBUI_NO_AUTH" "0"
-set_env_key "$CFG_DIR/webui.env" "AWG_UI_USER" "$WEBUI_USER"
-set_env_key "$CFG_DIR/webui.env" "AWG_UI_PASS" "$WEBUI_PASS"
-set_env_key "$CFG_DIR/webui.env" "AWG_UI_DOMAIN" "$WEBUI_DOMAIN"
-set_env_key "$CFG_DIR/webui.env" "AWG_UI_TLS_MODE" "$( [[ $USE_LETSENCRYPT -eq 1 ]] && echo "letsencrypt" || echo "self-signed" )"
+if [[ $FRESH_INSTALL -eq 1 ]]; then
+  set_env_key "$CFG_DIR/webui.env" "AWG_UI_USER" "$WEBUI_USER"
+  set_env_key "$CFG_DIR/webui.env" "AWG_UI_PASS" "$WEBUI_PASS"
+  set_env_key "$CFG_DIR/webui.env" "AWG_UI_DOMAIN" "$WEBUI_DOMAIN"
+  set_env_key "$CFG_DIR/webui.env" "AWG_UI_TLS_MODE" "self-signed"
+fi
 set_env_key "$CFG_DIR/webui.env" "AWG_UI_MASK_PORT" "$WEBUI_MASK_PORT"
 ensure_env_key "$CFG_DIR/webui.env" "AWG_UI_NTFY_PORT" "$WEBUI_NTFY_PORT"
 dedupe_env_file "$CFG_DIR/webui.env"

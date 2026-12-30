@@ -685,7 +685,22 @@ def webui_tls_self_signed() -> bool:
     return mode not in ("letsencrypt", "le")
 
 
+def load_access_obj() -> dict:
+    path = cfg_dir() / "access.json"
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        obj = {}
+    return obj if isinstance(obj, dict) else {}
+
+
 def domain_cover_host() -> str:
+    access = load_access_obj()
+    domain = str(access.get("domain") or "").strip()
+    if domain and HOST_RE.fullmatch(domain):
+        return domain
+    if (cfg_dir() / "access.json").is_file():
+        return ""
     domain = _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
     if domain and not webui_tls_self_signed() and HOST_RE.fullmatch(domain):
         return domain
@@ -734,18 +749,32 @@ def load_iface_obj() -> dict:
     return obj if isinstance(obj, dict) else {}
 
 
-def public_ingress_host() -> str:
-    obj = load_iface_obj()
-    explicit = usable_client_host(str(obj.get("public_ingress_ip") or "").strip())
-    if explicit:
-        return explicit
+def iface_is_split(obj: dict) -> bool:
     egress_ip = str(obj.get("egress_ip") or "").strip()
     ingress_ip = str(obj.get("ingress_ip") or "").strip()
     egress_dev = str(obj.get("egress_dev") or "").strip()
     ingress_dev = str(obj.get("ingress_dev") or "").strip()
-    split = bool(ingress_ip and ingress_dev and (ingress_ip != egress_ip or ingress_dev != egress_dev))
-    nic = ingress_ip if split else (egress_ip or ingress_ip)
-    return usable_client_host(nic)
+    return bool(ingress_ip and ingress_dev and (ingress_ip != egress_ip or ingress_dev != egress_dev))
+
+
+def default_iface_public_ip() -> str:
+    obj = load_iface_obj()
+    egress_ip = str(obj.get("egress_ip") or "").strip()
+    ingress_ip = str(obj.get("ingress_ip") or "").strip()
+    if iface_is_split(obj):
+        return ingress_ip
+    return egress_ip or ingress_ip
+
+
+def public_ingress_host() -> str:
+    access = load_access_obj()
+    explicit = usable_client_host(str(access.get("public_ip") or "").strip())
+    if explicit:
+        return explicit
+    legacy = usable_client_host(str(load_iface_obj().get("public_ingress_ip") or "").strip())
+    if legacy:
+        return legacy
+    return usable_client_host(default_iface_public_ip())
 
 
 def client_facing_host() -> str:
@@ -756,23 +785,7 @@ def client_facing_host() -> str:
 
 
 def admin_ssh_host() -> str:
-    obj = load_iface_obj()
-    explicit = str(obj.get("amnezia_ssh_host") or "").strip()
-    public_host = client_facing_host()
-    if explicit:
-        try:
-            ipaddress.ip_address(explicit)
-            is_ip = True
-        except ValueError:
-            is_ip = False
-        if is_ip:
-            if not is_unusable_client_ip(explicit):
-                return explicit
-            if not public_host:
-                return ""
-        elif HOST_RE.fullmatch(explicit):
-            return explicit
-    return public_host
+    return client_facing_host()
 
 
 def load_iface_endpoint() -> str:
@@ -1215,7 +1228,7 @@ def create_user(backend: DockerBackend, container: str, name: str, endpoint: str
     host = usable_client_host(endpoint or "") or load_iface_endpoint()
     if not host:
         raise AmneziaError(
-            "Нет публичного адреса входа. Укажите домен Let's Encrypt или публичный ingress в настройках интерфейсов.",
+            "Нет публичного адреса входа. Укажите домен или публичный IP в разделе «Доступ».",
             400,
         )
     ensure_running(backend, spec["name"])
@@ -1502,47 +1515,67 @@ def _host_self_test() -> None:
                     "egress_ip": "192.168.0.109",
                     "ingress_ip": "192.168.0.84",
                     "egress_dev": "eth0",
-                    "ingress_dev": "eth0",
-                    "public_ingress_ip": "168.222.192.214",
-                    "amnezia_ssh_host": "95.163.227.33",
+                    "ingress_dev": "eth1",
                 }
             ),
+            encoding="utf-8",
+        )
+        (tmp / "access.json").write_text(
+            json.dumps({"public_ip": "168.222.192.214", "domain": "docs.bfslab.ru"}),
             encoding="utf-8",
         )
         (tmp / "webui.env").write_text("AWG_UI_DOMAIN=docs.bfslab.ru\nAWG_UI_TLS_MODE=letsencrypt\n", encoding="utf-8")
         assert domain_cover_host() == "docs.bfslab.ru"
         assert load_iface_endpoint() == "docs.bfslab.ru"
-        assert admin_ssh_host() == "95.163.227.33"
+        assert admin_ssh_host() == "docs.bfslab.ru"
+        (tmp / "access.json").write_text(
+            json.dumps({"public_ip": "168.222.192.214", "domain": ""}),
+            encoding="utf-8",
+        )
         (tmp / "webui.env").write_text("AWG_UI_DOMAIN=wb.ru\nAWG_UI_TLS_MODE=self-signed\n", encoding="utf-8")
         assert domain_cover_host() == ""
         assert load_iface_endpoint() == "168.222.192.214"
-        assert admin_ssh_host() == "95.163.227.33"
-        (tmp / "interfaces.json").write_text(
-            json.dumps(
-                {
-                    "egress_ip": "192.168.0.109",
-                    "ingress_ip": "192.168.0.84",
-                    "egress_dev": "eth0",
-                    "ingress_dev": "eth0",
-                    "public_ingress_ip": "168.222.192.214",
-                }
-            ),
-            encoding="utf-8",
-        )
         assert admin_ssh_host() == "168.222.192.214"
+        (tmp / "access.json").write_text(json.dumps({"public_ip": "", "domain": ""}), encoding="utf-8")
+        assert load_iface_endpoint() == ""
+        assert admin_ssh_host() == ""
         (tmp / "interfaces.json").write_text(
             json.dumps(
                 {
-                    "egress_ip": "192.168.0.109",
-                    "ingress_ip": "192.168.0.84",
+                    "egress_ip": "203.0.113.10",
+                    "ingress_ip": "",
                     "egress_dev": "eth0",
-                    "ingress_dev": "eth0",
+                    "ingress_dev": "",
                 }
             ),
             encoding="utf-8",
         )
         assert load_iface_endpoint() == ""
-        assert admin_ssh_host() == ""
+        (tmp / "interfaces.json").write_text(
+            json.dumps(
+                {
+                    "egress_ip": "8.8.8.8",
+                    "ingress_ip": "",
+                    "egress_dev": "eth0",
+                    "ingress_dev": "",
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert load_iface_endpoint() == "8.8.8.8"
+        (tmp / "interfaces.json").write_text(
+            json.dumps(
+                {
+                    "egress_ip": "192.168.0.109",
+                    "ingress_ip": "8.8.4.4",
+                    "egress_dev": "eth0",
+                    "ingress_dev": "eth1",
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert load_iface_endpoint() == "8.8.4.4"
+        assert admin_ssh_host() == "8.8.4.4"
     finally:
         if old is None:
             os.environ.pop("AWG_WEBUI_CFG_DIR", None)
