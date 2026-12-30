@@ -38,6 +38,11 @@ MARK_TPROXY_DEC = "30641"
 MARK_OUT_HEX = "0x77b2"
 MARK_OUT_DEC = "30642"
 NFT_TABLE = "awg_mihomo"
+# Docker marks Amnezia replies at mangle+5, after this table. Skip the
+# published UDP replies here so the first packet is not TPROXY'd.
+DEFAULT_AMNEZIA_UDP_PORT = 55424
+IFACE_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+AMNEZIA_CONTAINER_RE = re.compile(r"^amnezia-awg\d*$")
 
 LEGACY_MARKS = ("30628", "30629", "30630", "30631")
 LEGACY_NFT = (
@@ -312,6 +317,93 @@ def nft_escape(name: str) -> str:
     return name.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def safe_iface_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name or not IFACE_NAME_RE.match(name):
+        return ""
+    return name
+
+
+def parse_udp_port(raw: str) -> int | None:
+    try:
+        port = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if 1 <= port <= 65535:
+        return port
+    return None
+
+
+def amnezia_bridge_names(env: dict[str, str] | None = None) -> list[str]:
+    env = env or {}
+    names: list[str] = []
+
+    def add(name: str) -> None:
+        iface = safe_iface_name(name)
+        if iface and iface not in names:
+            names.append(iface)
+
+    add(env.get("DOCKER_MARK_IN", "") or os.environ.get("DOCKER_MARK_IN", ""))
+    try:
+        for path in sorted(Path("/sys/class/net").glob("amn*")):
+            tail = path.name[3:]
+            if tail.isdigit() and (path / "bridge").is_dir():
+                add(path.name)
+    except OSError:
+        pass
+    if not names:
+        add("amn0")
+    return names
+
+
+def published_amnezia_udp_ports(env: dict[str, str] | None = None) -> list[int]:
+    env = env or {}
+    ports: list[int] = []
+
+    def add(port: int | None) -> None:
+        if port is not None and port not in ports:
+            ports.append(port)
+
+    add(parse_udp_port(env.get("DOCKER_FORCE_PORT", "") or os.environ.get("DOCKER_FORCE_PORT", "")))
+    if shutil.which("docker"):
+        proc = run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"], check=False)
+        if proc.returncode == 0:
+            for line in (proc.stdout or "").splitlines():
+                name, _, published = line.partition("\t")
+                if not AMNEZIA_CONTAINER_RE.match(name.strip().lower()):
+                    continue
+                for match in re.finditer(r":(\d+)->\d+/udp", published):
+                    add(parse_udp_port(match.group(1)))
+    add(DEFAULT_AMNEZIA_UDP_PORT)
+    return ports
+
+
+def amnezia_reply_skips(env: dict[str, str] | None = None) -> list[tuple[str, int]]:
+    skips: list[tuple[str, int]] = []
+    for bridge in amnezia_bridge_names(env):
+        for port in published_amnezia_udp_ports(env):
+            skips.append((bridge, port))
+    return skips
+
+
+def render_amnezia_reply_skips(skips: list[tuple[str, int]]) -> str:
+    lines: list[str] = []
+    seen: set[tuple[str, int]] = set()
+    for bridge, port in skips:
+        iface = safe_iface_name(bridge)
+        udp_port = parse_udp_port(str(port))
+        if not iface or udp_port is None:
+            continue
+        key = (iface, udp_port)
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(f'    iifname "{nft_escape(iface)}" udp sport {udp_port} return')
+    if not lines:
+        return ""
+    return "\n".join(lines) + "\n"
+
+
 def cleanup_legacy() -> None:
     for dec in LEGACY_MARKS:
         for prio in ("72", "78", "88"):
@@ -340,13 +432,24 @@ def remove_steering() -> None:
     run(["ip", "-4", "route", "flush", "table", TPROXY_TABLE], check=False)
 
 
-def install_steering(iface: dict, geo: dict, endpoints: list[str]) -> None:
+def render_steering_rules(
+    iface: dict,
+    geo: dict,
+    endpoints: list[str],
+    reply_skips: list[tuple[str, int]] | None = None,
+) -> str:
     egress = nft_escape(str(iface.get("egress_dev") or "eth0").strip() or "eth0")
     ingress = str(iface.get("ingress_dev") or "").strip()
     skip_iif = [f'iifname != "{egress}"', 'iifname != "lo"']
     if ingress and ingress != str(iface.get("egress_dev") or "").strip():
         skip_iif.append(f'iifname != "{nft_escape(ingress)}"')
     endpoint_guard = " ".join(f"ip daddr != {ip}" for ip in endpoints)
+    # Reply mark 0x7784 is set at mangle+5, after this chain. Returning on
+    # that mark does not protect the first Amnezia reply, and 0x7785 only
+    # covers original destination of the private ingress address.
+    amnezia_skips = render_amnezia_reply_skips(
+        reply_skips if reply_skips is not None else amnezia_reply_skips()
+    )
     # redirect is valid only in a nat chain. Putting it in the filter
     # prerouting chain makes nft reject the whole table ("Operation not
     # supported"), so domain mode left every flow on the kernel default.
@@ -361,14 +464,14 @@ def install_steering(iface: dict, geo: dict, endpoints: list[str]) -> None:
             + f"counter redirect to :{DNS_PORT}\n"
             "  }\n"
         )
-    rules = f"""table ip {NFT_TABLE} {{
+    return f"""table ip {NFT_TABLE} {{
   chain prerouting {{
     type filter hook prerouting priority mangle; policy accept;
     meta mark {MARK_OUT_HEX} return
     meta mark 0x7784 return
     meta mark 0x7785 return
     meta mark 200 return
-    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
+{amnezia_skips}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
     {" ".join(skip_iif)} fib daddr type != local meta l4proto {{ tcp, udp }} th dport != 53 {endpoint_guard} counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}
   }}
 {dns_chain}  chain output {{
@@ -385,6 +488,15 @@ def install_steering(iface: dict, geo: dict, endpoints: list[str]) -> None:
   }}
 }}
 """
+
+
+def install_steering(
+    iface: dict,
+    geo: dict,
+    endpoints: list[str],
+    env: dict[str, str] | None = None,
+) -> None:
+    rules = render_steering_rules(iface, geo, endpoints, amnezia_reply_skips(env))
     tmp = Path(f"/tmp/awg-mihomo-{os.getpid()}.nft")
     tmp.write_text(rules, encoding="utf-8")
     try:
@@ -465,16 +577,65 @@ def apply(dry_run: bool = False, home: Path | None = None) -> int:
     remove_steering()
     cleanup_legacy()
     start_service()
-    install_steering(iface, geo, endpoints)
+    install_steering(iface, geo, endpoints, env)
     print("mihomo geo routing applied")
     return 0
+
+
+def self_test() -> None:
+    iface = {"egress_dev": "ens3", "ingress_dev": "ens8"}
+    skips = [("amn0", 55424), ("amn1", 41820)]
+    domain_rules = render_steering_rules(
+        iface,
+        {"domainMode": True, "ipMode": False},
+        ["203.0.113.9"],
+        skips,
+    )
+    ip_rules = render_steering_rules(
+        iface,
+        {"domainMode": False, "ipMode": True},
+        [],
+        [("amn0", 55424)],
+    )
+    prerouting = domain_rules.split("chain prerouting {", 1)[1].split("chain dns_redirect {", 1)[0]
+    skip_amn0 = 'iifname "amn0" udp sport 55424 return'
+    skip_amn1 = 'iifname "amn1" udp sport 41820 return'
+    marked_tproxy = f"meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}"
+    catch_all = (
+        'iifname != "ens3" iifname != "lo" iifname != "ens8" fib daddr type != local '
+        "meta l4proto { tcp, udp } th dport != 53 ip daddr != 203.0.113.9 "
+        f"counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}"
+    )
+    assert skip_amn0 in prerouting
+    assert skip_amn1 in prerouting
+    assert marked_tproxy in prerouting
+    assert catch_all in prerouting
+    assert prerouting.index(skip_amn0) < prerouting.index(marked_tproxy)
+    assert prerouting.index(skip_amn1) < prerouting.index(catch_all)
+    assert prerouting.index("meta mark 0x7784 return") < prerouting.index(skip_amn0)
+    assert "chain dns_redirect {" in domain_rules
+    assert "type nat hook prerouting priority dstnat; policy accept;" in domain_rules
+    assert f"redirect to :{DNS_PORT}" in domain_rules
+    assert "th dport 53" in domain_rules.split("chain dns_redirect {", 1)[1]
+    assert "redirect" not in prerouting
+    assert skip_amn0 not in domain_rules.split("chain dns_redirect {", 1)[1]
+    assert "chain dns_redirect {" not in ip_rules
+    assert skip_amn0 in ip_rules
+    assert 'iifname != "ens8"' in ip_rules
+    assert f"tproxy ip to 127.0.0.1:{TPROXY_PORT}" in ip_rules
+    assert render_amnezia_reply_skips([("amn0; drop", 55424), ("amn0", 0)]) == ""
+    print("self-test ok")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--home", default="")
     args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
     home = Path(args.home) if args.home else HOME_DIR
     try:
         raise SystemExit(apply(dry_run=args.dry_run, home=home))
