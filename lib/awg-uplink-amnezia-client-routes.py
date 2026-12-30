@@ -319,6 +319,30 @@ def effective_common_kernel_mode(env: dict[str, str], global_mode: str) -> str:
     return ROUTE_EGRESS
 
 
+def tunnel_iface_is_up(iface: str) -> bool:
+    proc = run(["ip", "link", "show", "dev", iface], check=False)
+    return proc.returncode == 0 and "UP" in (proc.stdout or "")
+
+
+def common_wg_tunnel_snat_needed(
+    global_mode: str,
+    kernel_mode: str,
+    tunnel_iface: str,
+    tunnel_src: str,
+    *,
+    tunnel_up: bool | None = None,
+) -> bool:
+    """Tunnel-iface SNAT for WG subnet: always in tunnel kernel mode; under geo whenever tunnel is up."""
+    if not tunnel_src or not tunnel_iface:
+        return False
+    if kernel_mode == ROUTE_TUNNEL:
+        return True
+    if global_mode == ROUTE_GEO:
+        up = tunnel_up if tunnel_up is not None else tunnel_iface_is_up(tunnel_iface)
+        return up
+    return False
+
+
 @dataclass(frozen=True)
 class ClientOverride:
     container: str
@@ -448,8 +472,7 @@ def _table_default_egress(env: dict[str, str], table: str) -> None:
 
 def _table_default_tunnel(env: dict[str, str], table: str) -> bool:
     iface = env.get("TUNNEL_IFACE", "awg-uplink")
-    proc = run(["ip", "link", "show", "dev", iface], check=False)
-    if proc.returncode != 0 or "UP" not in (proc.stdout or ""):
+    if not tunnel_iface_is_up(iface):
         return False
     src_proc = run(["ip", "-4", "-o", "addr", "show", "dev", iface], check=False)
     src = ""
@@ -481,99 +504,13 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
             continue
         key, val = line.split("=", 1)
         data[key.strip()] = val.strip().strip("'\"")
-    rules = [item for item in (data.get("IP_RULES") or "").split() if item]
-    for spec in rules:
-        host, _prio, table = (spec.split(":") + ["", "", ""])[:3]
-        if not host or not table:
-            continue
-        run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
-    snat_specs = [item for item in (data.get("SNAT_RULES") or "").split() if item]
-    for spec in snat_specs:
-        parts = spec.split(":")
-        if len(parts) < 3:
-            continue
-        host, snat_ip, oif = parts[0], parts[1], parts[2]
-        kind = parts[3] if len(parts) > 3 else "eg"
-        comment = nat_comment_for_kind(kind)
-        if kind == "ing" and len(parts) >= 2:
-            ing = parts[1]
-            while True:
-                proc = run(
-                    [
-                        "iptables",
-                        "-t",
-                        "nat",
-                        "-D",
-                        "POSTROUTING",
-                        "-m",
-                        "conntrack",
-                        "--ctorigdst",
-                        f"{ing}/32",
-                        "-s",
-                        f"{host}/32",
-                        "!",
-                        "-d",
-                        f"{host}/32",
-                        "-o",
-                        oif,
-                        "-j",
-                        "SNAT",
-                        "--to-source",
-                        snat_ip,
-                        "-m",
-                        "comment",
-                        "--comment",
-                        comment,
-                    ],
-                    check=False,
-                )
-                if proc.returncode != 0:
-                    break
-            continue
-        while True:
-            proc = run(
-                [
-                    "iptables",
-                    "-t",
-                    "nat",
-                    "-D",
-                    "POSTROUTING",
-                    "-s",
-                    f"{host}/32",
-                    "!",
-                    "-d",
-                    f"{host}/32",
-                    "-o",
-                    oif,
-                    "-j",
-                    "SNAT",
-                    "--to-source",
-                    snat_ip,
-                    "-m",
-                    "comment",
-                    "--comment",
-                    comment,
-                ],
-                check=False,
-            )
-            if proc.returncode != 0:
-                break
-    wg_route = data.get("WG_SUBNET_ROUTE", "")
-    if wg_route:
-        parts = wg_route.split(":")
-        if len(parts) == 3:
-            run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
-    teardown_common_wg_snat(str(data.get("COMMON_WG_SNAT") or ""))
-    common_rule = str(data.get("COMMON_WG_IP_RULE") or "").strip()
-    if common_rule:
-        parts = common_rule.split(":")
-        if len(parts) >= 3:
-            wg_net, prio, table = parts[0], parts[1], parts[2]
-            run(
-                ["ip", "rule", "del", "from", wg_net, "table", table, "priority", prio],
-                check=False,
-            )
-            run(["ip", "rule", "del", "from", wg_net, "table", table], check=False)
+    teardown_client_override_kernel(
+        ip_rules=[item for item in (data.get("IP_RULES") or "").split() if item],
+        snat_rules=[item for item in (data.get("SNAT_RULES") or "").split() if item],
+        common_wg_snat=str(data.get("COMMON_WG_SNAT") or ""),
+        common_ip_rule=str(data.get("COMMON_WG_IP_RULE") or "").strip(),
+        wg_route=str(data.get("WG_SUBNET_ROUTE") or ""),
+    )
     wg_for_masq = str(data.get("WG_SUBNET_FOR_MASQ") or DEFAULT_WG_SUBNET).strip()
     for container in [c for c in str(data.get("MASQUERADE_CONTAINERS") or "").split() if c]:
         restore_container_wg_masquerade(container, wg_for_masq)
@@ -893,11 +830,151 @@ def apply_common_wg_host_policy(
             _iptables_common_wg_ingress_snat(wg_subnet, ing, idev)
             specs.append(f"{wg_subnet}:{ing}:{idev}:common-ing")
 
-    if kernel_mode == ROUTE_TUNNEL and tunnel_src and tunnel_iface:
+    if common_wg_tunnel_snat_needed(
+        global_mode, kernel_mode, tunnel_iface, tunnel_src
+    ):
         _iptables_common_wg_tunnel_snat(wg_subnet, tunnel_src, tunnel_iface)
         specs.append(f"{wg_subnet}:{tunnel_src}:{tunnel_iface}:common-tun")
 
     return specs, common_ip_rule
+
+
+def teardown_client_override_ip_rules(ip_rules: list[str]) -> None:
+    for spec in ip_rules:
+        host, _prio, table = (spec.split(":") + ["", "", ""])[:3]
+        if not host or not table:
+            continue
+        run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
+
+
+def teardown_client_override_snat(snat_specs: list[str]) -> None:
+    for spec in snat_specs:
+        parts = spec.split(":")
+        if len(parts) < 3:
+            continue
+        host, snat_ip, oif = parts[0], parts[1], parts[2]
+        kind = parts[3] if len(parts) > 3 else "eg"
+        comment = nat_comment_for_kind(kind)
+        if kind == "ing" and len(parts) >= 2:
+            ing = parts[1]
+            while True:
+                proc = run(
+                    [
+                        "iptables",
+                        "-t",
+                        "nat",
+                        "-D",
+                        "POSTROUTING",
+                        "-m",
+                        "conntrack",
+                        "--ctorigdst",
+                        f"{ing}/32",
+                        "-s",
+                        f"{host}/32",
+                        "!",
+                        "-d",
+                        f"{host}/32",
+                        "-o",
+                        oif,
+                        "-j",
+                        "SNAT",
+                        "--to-source",
+                        snat_ip,
+                        "-m",
+                        "comment",
+                        "--comment",
+                        comment,
+                    ],
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
+            continue
+        while True:
+            proc = run(
+                [
+                    "iptables",
+                    "-t",
+                    "nat",
+                    "-D",
+                    "POSTROUTING",
+                    "-s",
+                    f"{host}/32",
+                    "!",
+                    "-d",
+                    f"{host}/32",
+                    "-o",
+                    oif,
+                    "-j",
+                    "SNAT",
+                    "--to-source",
+                    snat_ip,
+                    "-m",
+                    "comment",
+                    "--comment",
+                    comment,
+                ],
+                check=False,
+            )
+            if proc.returncode != 0:
+                break
+
+
+def teardown_common_wg_ip_rule(common_ip_rule: str) -> None:
+    if not common_ip_rule:
+        return
+    parts = common_ip_rule.split(":")
+    if len(parts) >= 3:
+        wg_net, prio, table = parts[0], parts[1], parts[2]
+        run(
+            ["ip", "rule", "del", "from", wg_net, "table", table, "priority", prio],
+            check=False,
+        )
+        run(["ip", "rule", "del", "from", wg_net, "table", table], check=False)
+
+
+def teardown_wg_subnet_route(wg_route: str) -> None:
+    if not wg_route:
+        return
+    parts = wg_route.split(":")
+    if len(parts) == 3:
+        run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
+
+
+def teardown_client_override_kernel(
+    *,
+    ip_rules: list[str],
+    snat_rules: list[str],
+    common_wg_snat: str,
+    common_ip_rule: str,
+    wg_route: str,
+) -> None:
+    teardown_client_override_ip_rules(ip_rules)
+    teardown_client_override_snat(snat_rules)
+    teardown_common_wg_snat(common_wg_snat)
+    teardown_common_wg_ip_rule(common_ip_rule)
+    teardown_wg_subnet_route(wg_route)
+
+
+def rollback_failed_apply(
+    containers: set[str],
+    wg_subnet: str,
+    *,
+    ip_rules: list[str],
+    snat_rules: list[str],
+    common_wg_snat_specs: list[str],
+    common_ip_rule: str,
+    wg_route: str,
+) -> None:
+    teardown_client_override_kernel(
+        ip_rules=ip_rules,
+        snat_rules=snat_rules,
+        common_wg_snat=" ".join(common_wg_snat_specs),
+        common_ip_rule=common_ip_rule,
+        wg_route=wg_route,
+    )
+    for name in sorted(containers):
+        restore_container_wg_masquerade(name, wg_subnet)
 
 
 def teardown_common_wg_snat(specs: str) -> None:
@@ -1162,7 +1239,32 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         return False, str(ex)
 
     containers = {item.container for item in policy.overrides}
+    wg_subnet = wg_subnet_from_env(env)
+    ip_rules: list[str] = []
+    snat_rules: list[str] = []
+    common_wg_snat_specs: list[str] = []
+    common_ip_rule = ""
+    wg_route = ""
+
+    def fail(msg: str) -> tuple[bool, str]:
+        rollback_failed_apply(
+            containers,
+            wg_subnet,
+            ip_rules=ip_rules,
+            snat_rules=snat_rules,
+            common_wg_snat_specs=common_wg_snat_specs,
+            common_ip_rule=common_ip_rule,
+            wg_route=wg_route,
+        )
+        return False, msg
+
     ensure_wg_source_visible(containers, env)
+    bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
+    for name in containers:
+        via = container_ipv4_on_network(name)
+        if via:
+            wg_route = ensure_host_wg_subnet_route(wg_subnet, via, bridge)
+            break
 
     egress_table = env.get("EGRESS_TABLE", "202")
     tun_table = env.get("TUN_TABLE", "203")
@@ -1174,10 +1276,9 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     if policy.tunnel_rule_hosts or kernel_mode_common == ROUTE_TUNNEL:
         if not _table_default_tunnel(env, tun_table):
             if policy.tunnel_rule_hosts:
-                return False, "tunnel override requested but active tunnel is not UP"
-            return False, "gateway tunnel mode requires active tunnel for common WG clients"
+                return fail("tunnel override requested but active tunnel is not UP")
+            return fail("gateway tunnel mode requires active tunnel for common WG clients")
 
-    ip_rules: list[str] = []
     for (host, table), prio in zip(rule_hosts, prios, strict=True):
         run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
         run(
@@ -1188,15 +1289,15 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
 
     tunnel_iface = env.get("TUNNEL_IFACE", "awg-uplink")
     tunnel_src = first_ipv4_on_dev(tunnel_iface)
-    snat_rules: list[str] = []
     if shutil.which("iptables"):
         for host, snat_ip, oif, kind in plan_snat_targets(
             policy, env, tunnel_src=tunnel_src, tunnel_iface=tunnel_iface
         ):
+            if kind == "tun" and not tunnel_src:
+                return fail("tunnel SNAT requested but tunnel interface has no IPv4 address")
             snat_rules.append(f"{host}:{snat_ip}:{oif}:{kind}")
             _iptables_snat_insert(host, snat_ip, oif, kind, ingress_ip=ingress_ip)
 
-    wg_subnet = wg_subnet_from_env(env)
     common_wg_snat_specs, common_ip_rule = apply_common_wg_host_policy(
         env,
         wg_subnet,
@@ -1205,14 +1306,6 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         tunnel_src=tunnel_src,
         tunnel_iface=tunnel_iface,
     )
-
-    wg_route = ""
-    bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
-    for name in containers:
-        via = container_ipv4_on_network(name)
-        if via:
-            wg_route = ensure_host_wg_subnet_route(wg_subnet, via, bridge)
-            break
 
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(
@@ -1440,6 +1533,51 @@ def self_test() -> None:
         assert ip_rule_eg == ""
     tun_common_line = f"{DEFAULT_WG_SUBNET}:198.51.100.5:awg-uplink:common-tun"
     assert tun_common_line.endswith(":common-tun")
+
+    assert common_wg_tunnel_snat_needed(
+        ROUTE_GEO, ROUTE_EGRESS, "awg-uplink", "198.51.100.5", tunnel_up=True
+    )
+    assert not common_wg_tunnel_snat_needed(
+        ROUTE_GEO, ROUTE_EGRESS, "awg-uplink", "198.51.100.5", tunnel_up=False
+    )
+    assert common_wg_tunnel_snat_needed(
+        ROUTE_EGRESS, ROUTE_TUNNEL, "awg-uplink", "198.51.100.5", tunnel_up=False
+    )
+    assert not common_wg_tunnel_snat_needed(
+        ROUTE_EGRESS, ROUTE_EGRESS, "awg-uplink", "198.51.100.5", tunnel_up=True
+    )
+    if shutil.which("iptables"):
+        specs_geo_eg, _ = apply_common_wg_host_policy(
+            env_stub,
+            DEFAULT_WG_SUBNET,
+            global_mode=ROUTE_GEO,
+            dock_prio=73,
+            tunnel_src="198.51.100.5",
+            tunnel_iface="awg-uplink",
+        )
+        if tunnel_iface_is_up("awg-uplink") and first_ipv4_on_dev("awg-uplink"):
+            assert any(s.endswith(":common-tun") for s in specs_geo_eg)
+
+    restored_containers: list[str] = []
+    _orig_restore = restore_container_wg_masquerade
+
+    def _capture_restore(container: str, _wg: str) -> None:
+        restored_containers.append(container)
+
+    globals()["restore_container_wg_masquerade"] = _capture_restore
+    try:
+        rollback_failed_apply(
+            {"amnezia-awg2"},
+            DEFAULT_WG_SUBNET,
+            ip_rules=[],
+            snat_rules=[],
+            common_wg_snat_specs=[],
+            common_ip_rule="",
+            wg_route="",
+        )
+    finally:
+        globals()["restore_container_wg_masquerade"] = _orig_restore
+    assert restored_containers == ["amnezia-awg2"]
 
     print("self-test ok")
 
