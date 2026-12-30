@@ -38,6 +38,14 @@ AWG_IFACE = os.environ.get("AWG_FW_AWG_IFACE", "awg-uplink").strip() or "awg-upl
 UFW_MARKER = "awg-web-ui-fw"
 DEFAULT_MASK_PORT = 5000
 DEFAULT_NTFY_PORT = 5001
+# TPROXY keeps the original foreign destination. UFW drops those packets in
+# ufw-not-local before any "allow in on amn0" rule. Accept the intercept mark
+# in before.rules first. Host TPROXY arrives on lo, which UFW already accepts.
+TPROXY_MARK = "0x77b1"
+UFW_BEFORE_RULES = Path(os.environ.get("AWG_UFW_BEFORE_RULES", "/etc/ufw/before.rules"))
+UFW_TPROXY_COMMENT = "# awg-uplink-tproxy-input: accept TPROXY before ufw-not-local"
+UFW_TPROXY_RULE = f"-A ufw-before-input -m mark --mark {TPROXY_MARK} -j ACCEPT"
+UFW_NOT_LOCAL_JUMP = "-A ufw-before-input -j ufw-not-local"
 
 
 def parse_env(path: Path) -> dict[str, str]:
@@ -205,6 +213,117 @@ def ufw_add(rule_args: list[str]) -> bool:
     return True
 
 
+def render_ufw_before_rules(text: str, enable: bool) -> str:
+    """Insert or remove the TPROXY accept immediately before ufw-not-local."""
+    lines = text.splitlines()
+    kept: list[str] = []
+    skip_next_rule = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == UFW_TPROXY_COMMENT:
+            skip_next_rule = True
+            continue
+        if skip_next_rule:
+            skip_next_rule = False
+            if stripped == UFW_TPROXY_RULE:
+                continue
+        if stripped == UFW_TPROXY_RULE:
+            continue
+        kept.append(line)
+    if enable:
+        inserted = False
+        out: list[str] = []
+        for line in kept:
+            if not inserted and line.strip() == UFW_NOT_LOCAL_JUMP:
+                out.append(UFW_TPROXY_COMMENT)
+                out.append(UFW_TPROXY_RULE)
+                inserted = True
+            out.append(line)
+        if not inserted:
+            raise RuntimeError("ufw before.rules has no ufw-not-local jump")
+        kept = out
+    ending = "\n" if text.endswith("\n") or not text else ""
+    return "\n".join(kept) + ending
+
+
+def ufw_before_has_tproxy_accept(text: str) -> bool:
+    jump = text.find(UFW_NOT_LOCAL_JUMP)
+    rule = text.find(UFW_TPROXY_RULE)
+    return rule != -1 and jump != -1 and rule < jump
+
+
+def write_ufw_before_rules(enable: bool, path: Path | None = None) -> bool:
+    target = path or UFW_BEFORE_RULES
+    if not target.is_file():
+        return False
+    original = target.read_text(encoding="utf-8")
+    updated = render_ufw_before_rules(original, enable)
+    if updated != original:
+        target.write_text(updated, encoding="utf-8")
+        return True
+    return False
+
+
+def ufw_reload_if_active() -> None:
+    if ufw_is_active():
+        subprocess.run(["ufw", "reload"], capture_output=True, text=True)
+
+
+def live_tproxy_accept_present() -> bool:
+    if not shutil.which("iptables"):
+        return False
+    proc = subprocess.run(
+        ["iptables", "-C", "ufw-before-input", "-m", "mark", "--mark", TPROXY_MARK, "-j", "ACCEPT"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def ensure_ufw_tproxy_input(enable: bool = True) -> None:
+    """Keep TPROXY packets from being dropped as not local.
+
+    User allow rules run after ufw-before-input, so an allow on amn0 is too
+    late. The accept has to sit in before.rules before the not-local jump.
+    """
+    changed = write_ufw_before_rules(enable)
+    if not enable:
+        if changed:
+            ufw_reload_if_active()
+        return
+    if changed or (ufw_is_active() and not live_tproxy_accept_present()):
+        ufw_reload_if_active()
+        if ufw_is_active() and not live_tproxy_accept_present() and shutil.which("iptables"):
+            # Reload can fail on a partial UFW install; insert the live rule
+            # immediately before the not-local jump.
+            listed = subprocess.run(
+                ["iptables", "-L", "ufw-before-input", "--line-numbers", "-n"],
+                capture_output=True,
+                text=True,
+            )
+            insert_at = "1"
+            for raw in (listed.stdout or "").splitlines():
+                if "ufw-not-local" in raw:
+                    insert_at = raw.split()[0]
+                    break
+            subprocess.run(
+                [
+                    "iptables",
+                    "-I",
+                    "ufw-before-input",
+                    insert_at,
+                    "-m",
+                    "mark",
+                    "--mark",
+                    TPROXY_MARK,
+                    "-j",
+                    "ACCEPT",
+                ],
+                capture_output=True,
+                text=True,
+            )
+
+
 def load_tunnel_ifaces(env: dict[str, str]) -> list[str]:
     names: list[str] = []
     for key in ("TUNNEL_IFACE", "TUNNEL1_IFACE", "TUNNEL2_IFACE", "AWG_FW_AWG_IFACE"):
@@ -271,6 +390,7 @@ def apply_nft(
         "    type filter hook input priority 55; policy accept;",
         "    ct state established,related accept",
         "    iif lo accept",
+        f"    meta mark {TPROXY_MARK} counter accept",
     ]
     tunnel_ifaces = load_tunnel_ifaces(parse_env(ENV_FILE))
     for tun in tunnel_ifaces:
@@ -364,8 +484,50 @@ def apply_ufw_panel(
         deny_in_on(tun)
 
 
+def self_test() -> None:
+    sample = """*filter
+:ufw-before-input - [0:0]
+:ufw-not-local - [0:0]
+-A ufw-before-input -i lo -j ACCEPT
+-A ufw-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw-before-input -j ufw-not-local
+-A ufw-not-local -m addrtype --dst-type LOCAL -j RETURN
+-A ufw-not-local -j DROP
+COMMIT
+"""
+    enabled = render_ufw_before_rules(sample, True)
+    assert ufw_before_has_tproxy_accept(enabled)
+    assert enabled.index(UFW_TPROXY_RULE) < enabled.index(UFW_NOT_LOCAL_JUMP)
+    assert enabled.index("-A ufw-before-input -i lo -j ACCEPT") < enabled.index(UFW_TPROXY_RULE)
+    again = render_ufw_before_rules(enabled, True)
+    assert again == enabled
+    disabled = render_ufw_before_rules(enabled, False)
+    assert UFW_TPROXY_RULE not in disabled
+    assert UFW_NOT_LOCAL_JUMP in disabled
+    tmp = Path(tempfile.mkdtemp(prefix="awg-ufw-before-"))
+    try:
+        path = tmp / "before.rules"
+        path.write_text(sample, encoding="utf-8")
+        assert write_ufw_before_rules(True, path) is True
+        written = path.read_text(encoding="utf-8")
+        assert ufw_before_has_tproxy_accept(written)
+        assert write_ufw_before_rules(True, path) is False
+        assert write_ufw_before_rules(False, path) is True
+        assert UFW_TPROXY_RULE not in path.read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("self-test ok")
+
+
 def main() -> None:
     os.environ.setdefault("DEBIAN_FRONTEND", "noninteractive")
+    if "--self-test" in sys.argv:
+        self_test()
+        return
+    if "--ensure-tproxy-input" in sys.argv:
+        ensure_ufw_tproxy_input(True)
+        return
+
     env = parse_env(ENV_FILE)
     egress = env.get("EGRESS_DEV", "").strip()
     ing_en = env.get("INGRESS_ENABLED", "0").strip() == "1"
@@ -376,11 +538,15 @@ def main() -> None:
     if not enabled:
         nft_delete_table()
         ufw_purge_marker()
+        ensure_ufw_tproxy_input(False)
         ufw_force_disable()
         return
 
     nft_delete_table()
     ufw_purge_marker()
+    # Patch before.rules before enable/reload so the first load already
+    # accepts TPROXY packets whose destination is still foreign.
+    ensure_ufw_tproxy_input(True)
 
     if not egress:
         sys.stderr.write(
@@ -396,6 +562,7 @@ def main() -> None:
             sys.stderr.write("[awg-uplink-firewall] не удалось включить UFW — fallback на nftables.\n")
             apply_nft(egress, ing_en, ingress, eg_ports, ing_ports)
             return
+        ensure_ufw_tproxy_input(True)
         apply_ufw_panel(egress, ing_en, ingress, eg_ports, ing_ports)
     else:
         sys.stderr.write("[awg-uplink-firewall] пакет ufw не установлен — правила панели через nftables.\n")

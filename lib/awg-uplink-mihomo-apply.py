@@ -544,6 +544,19 @@ def install_steering(
     run(["ip", "-4", "route", "replace", "local", "0.0.0.0/0", "dev", "lo", "table", TPROXY_TABLE], check=True)
     run(["ip", "rule", "del", "fwmark", MARK_TPROXY_DEC, "priority", TPROXY_PRIO], check=False)
     run(["ip", "rule", "add", "fwmark", MARK_TPROXY_DEC, "table", TPROXY_TABLE, "priority", TPROXY_PRIO], check=True)
+    # UFW drops foreign destinations in ufw-not-local before the amn0 allow.
+    ensure_firewall_tproxy_input()
+
+
+def ensure_firewall_tproxy_input() -> None:
+    candidates = [
+        Path("/usr/local/sbin/awg-uplink-firewall-apply.py"),
+        Path(__file__).resolve().parent / "awg-uplink-firewall-apply.py",
+    ]
+    for script in candidates:
+        if script.is_file():
+            run([sys.executable, str(script), "--ensure-tproxy-input"], check=False)
+            return
 
 
 def port_open(port: int) -> bool:
