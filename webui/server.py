@@ -491,15 +491,74 @@ def _parse_changelog_range(text: str, current: str, latest: str) -> str:
     return "\n\n".join(blocks).strip()
 
 
-def _reload_or_restart_service(unit: str, reload_timeout: float = 8.0, restart_timeout: float = 20.0) -> tuple[int, str, str, str]:
+def _mtproto_upstream_reload_keys(parsed: dict) -> tuple[str, str]:
+    up = parsed.get("upstream", {})
+    if not isinstance(up, dict):
+        up = {}
+    typ = str(up.get("type", "") or "").strip().lower()
+    tun = parsed.get("upstream.tunnel", {})
+    if not isinstance(tun, dict):
+        tun = {}
+    iface = str(tun.get("interface", "") or "").strip()
+    return typ, iface
+
+
+def _mtproto_cfg_requires_full_restart(before_text: str, after_text: str) -> bool:
+    """MTProto logs restart required for upstream mode, tunnel iface, middle_proxy_nat_ip, mask_port."""
+    if not before_text.strip() or not after_text.strip():
+        return False
+    before = _parse_simple_toml(before_text)
+    after = _parse_simple_toml(after_text)
+    if _mtproto_upstream_reload_keys(before) != _mtproto_upstream_reload_keys(after):
+        return True
+    for section, key in (("server", "middle_proxy_nat_ip"),):
+        bsec = before.get(section, {})
+        asec = after.get(section, {})
+        if not isinstance(bsec, dict):
+            bsec = {}
+        if not isinstance(asec, dict):
+            asec = {}
+        bval = str(bsec.get(key, "") or "").strip()
+        aval = str(asec.get(key, "") or "").strip()
+        if bval != aval:
+            return True
+    bc = before.get("censorship", {})
+    ac = after.get("censorship", {})
+    if not isinstance(bc, dict):
+        bc = {}
+    if not isinstance(ac, dict):
+        ac = {}
+    try:
+        bmp = int(bc.get("mask_port", 0) or 0)
+    except Exception:
+        bmp = 0
+    try:
+        amp = int(ac.get("mask_port", 0) or 0)
+    except Exception:
+        amp = 0
+    return bmp != amp
+
+
+def _reload_or_restart_service(
+    unit: str,
+    reload_timeout: float = 8.0,
+    restart_timeout: float = 20.0,
+    *,
+    force_restart: bool = False,
+) -> tuple[int, str, str, str]:
     """
     Try systemctl reload first to avoid short connection drops,
     fallback to restart when reload is unsupported or fails.
+    When force_restart is set, skip reload (needed when mtproto-proxy accepts
+    SIGHUP but still runs with old upstream/NAT settings).
     Returns (rc, out, err, action), where action is "reload" or "restart".
     """
     u = str(unit or "").strip()
     if not u:
         return 1, "", "empty unit name", "restart"
+    if force_restart:
+        rc, out, err = _run(["systemctl", "restart", u], timeout=restart_timeout)
+        return rc, out, err, "restart"
     rc, out, err = _run(["systemctl", "reload", u], timeout=reload_timeout)
     if rc == 0:
         return rc, out, err, "reload"
@@ -5527,7 +5586,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             resp["warnings"] = warnings
             return resp
         svc = self._mtproto_service_name()
-        rc, out, err, action = _reload_or_restart_service(svc, reload_timeout=8.0, restart_timeout=20.0)
+        force_restart = _mtproto_cfg_requires_full_restart(cfg_text, new_text)
+        rc, out, err, action = _reload_or_restart_service(
+            svc,
+            reload_timeout=8.0,
+            restart_timeout=20.0,
+            force_restart=force_restart,
+        )
         resp = {
             "ok": rc == 0,
             "mode": mode,
@@ -7025,6 +7090,26 @@ def self_test() -> None:
             assert ee_tg.startswith("tg://proxy?")
             assert "secret=ee" + secret in ee_tg
             assert "webproxy" not in ee_tg
+
+            base_mt = (
+                "[upstream]\ntype = \"direct\"\n\n"
+                "[server]\nport = 443\nmiddle_proxy_nat_ip = \"203.0.113.1\"\n\n"
+                "[censorship]\nmask_port = 5000\n"
+            )
+            tun_mt = _patch_mtproto_upstream_cfg(base_mt, "tunnel", "", "awg-uplink")
+            assert _mtproto_cfg_requires_full_restart(base_mt, tun_mt)
+            assert not _mtproto_cfg_requires_full_restart(tun_mt, tun_mt)
+            tun2 = _patch_mtproto_upstream_cfg(tun_mt, "egress", "eth0", "awg-uplink")
+            assert _mtproto_cfg_requires_full_restart(tun_mt, tun2)
+            nat_bump = base_mt.replace("203.0.113.1", "203.0.113.2")
+            assert _mtproto_cfg_requires_full_restart(base_mt, nat_bump)
+            pub_only = base_mt.replace(
+                "middle_proxy_nat_ip = \"203.0.113.1\"",
+                "middle_proxy_nat_ip = \"203.0.113.1\"\npublic_ip = \"198.51.100.5\"",
+            )
+            assert not _mtproto_cfg_requires_full_restart(base_mt, pub_only)
+            mask_bump = base_mt.replace("mask_port = 5000", "mask_port = 5001")
+            assert _mtproto_cfg_requires_full_restart(base_mt, mask_bump)
 
             (cfg / "access.json").write_text(
                 '{"domain":"docs.example.test","public_ip":"203.0.113.10"}\n',
