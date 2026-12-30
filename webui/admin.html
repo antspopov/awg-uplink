@@ -8,7 +8,7 @@
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
     <link rel="stylesheet" href="./styles.css?v=20261230-3" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261230-3" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261230-4" />
   </head>
   <body>
     <div class="app">
@@ -1308,7 +1308,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="mtpUserModalCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button">Сохранить</button>
+          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1416,7 +1416,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="mtpInstallWarnCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="mtpInstallWarnContinueBtn" type="button">Продолжить установку</button>
+          <button class="btn btn--primary" id="mtpInstallWarnContinueBtn" type="button" data-default-action>Продолжить установку</button>
         </div>
       </div>
     </div>
@@ -1441,7 +1441,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="panelAdminCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="panelAdminSaveBtn" type="button">Сохранить</button>
+          <button class="btn btn--primary" id="panelAdminSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1461,7 +1461,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="amneziaAdminCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="amneziaAdminSaveBtn" type="button">Создать</button>
+          <button class="btn btn--primary" id="amneziaAdminSaveBtn" type="button" data-default-action>Создать</button>
         </div>
       </div>
     </div>
@@ -1520,7 +1520,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="amneziaUserCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="amneziaUserSaveBtn" type="button">Сохранить</button>
+          <button class="btn btn--primary" id="amneziaUserSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1583,13 +1583,13 @@
           <div class="help" id="deleteConfirmText"></div>
         </div>
         <div class="modal-actions">
-          <button class="btn" id="deleteConfirmCancelBtn" type="button">Отмена</button>
+          <button class="btn" id="deleteConfirmCancelBtn" type="button" data-default-action>Отмена</button>
           <button class="btn btn--danger" id="deleteConfirmOkBtn" type="button">Удалить</button>
         </div>
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-4"></script>
+    <script src="./app.js?v=20261230-5"></script>
   </body>
 </html>
 

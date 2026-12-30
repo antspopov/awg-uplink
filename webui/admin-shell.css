@@ -620,6 +620,14 @@ select:disabled option {
   z-index: 520;
 }
 
+.modal-actions .btn[data-default-action] {
+  box-shadow: 0 0 0 2px rgba(77, 119, 100, 0.28);
+}
+
+.modal-actions .btn--primary[data-default-action] {
+  box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22), 0 0 0 2px rgba(77, 119, 100, 0.35);
+}
+
 .btn--ghost {
   background: var(--cream-2);
   color: var(--text);

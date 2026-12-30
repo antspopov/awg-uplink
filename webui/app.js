@@ -621,6 +621,44 @@ function initDeleteConfirm() {
   });
 }
 
+function overlayIsOpen(id) {
+  const overlay = document.getElementById(id);
+  return Boolean(overlay && !overlay.classList.contains("hidden"));
+}
+
+function openDialogWithDefaultAction() {
+  if (overlayIsOpen("deleteConfirmOverlay")) return document.getElementById("deleteConfirmOverlay");
+  const overlayIds = [
+    "mtpInstallWarnOverlay",
+    "panelAdminModalOverlay",
+    "amneziaAdminModalOverlay",
+    "amneziaUserModalOverlay",
+    "mtpUserModalOverlay",
+  ];
+  for (const id of overlayIds) {
+    if (overlayIsOpen(id)) return document.getElementById(id);
+  }
+  return null;
+}
+
+function initDialogDefaultEnter() {
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" || ev.defaultPrevented || ev.isComposing || ev.repeat) return;
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const overlay = openDialogWithDefaultAction();
+    if (!overlay) return;
+    const target = ev.target;
+    if (target instanceof HTMLElement) {
+      if (target.closest("textarea, [contenteditable='true']")) return;
+      if (target.closest("button, a[href], [role='button']")) return;
+    }
+    const btn = overlay.querySelector("[data-default-action]");
+    if (!(btn instanceof HTMLButtonElement) || btn.disabled) return;
+    ev.preventDefault();
+    btn.click();
+  });
+}
+
 function amneziaDnsStateText(dns, attached) {
   if (!dns || !dns.present) return "не установлен";
   if (!dns.running) return "контейнер есть, не запущен";
@@ -4593,6 +4631,7 @@ async function main() {
   applyAppVersionLabels("");
   initUpdateBranchChoice();
   initDeleteConfirm();
+  initDialogDefaultEnter();
   initAdminNav();
   applyTunnelHealthDefaults();
   initDualTunnels(state);
