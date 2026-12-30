@@ -635,7 +635,13 @@ function amneziaImageOrVersion(item) {
   return image || version;
 }
 
-function appendAmneziaContainerCard(body, item, dns, { userCount = null, dnsAttached = null } = {}) {
+function isAmneziaDnsContainer(item) {
+  const dialect = String((item && item.dialect) || "").trim();
+  const name = String((item && item.name) || "").trim();
+  return dialect === "dns" || name === "amnezia-dns";
+}
+
+function appendAmneziaContainerCard(body, item, { userCount = null, dns = null, dnsAttached = null } = {}) {
   const row = document.createElement("div");
   row.className = "amnezia-container-row";
   const meta = document.createElement("div");
@@ -645,13 +651,18 @@ function appendAmneziaContainerCard(body, item, dns, { userCount = null, dnsAtta
     cell.innerHTML = `<span>${escapeHtml(label)}</span> ${escapeHtml(value)}`;
     meta.appendChild(cell);
   };
+  const dnsCard = isAmneziaDnsContainer(item);
   addMeta("Состояние", item.running ? "запущен" : "остановлен");
   if (userCount !== null) addMeta("Пользователи", String(userCount));
   const image = String((item && item.image) || "").trim();
   if (image) addMeta("Образ", image);
-  const amneziaVersion = String((item && item.amnezia_version) || "").trim();
-  addMeta("Версия", amneziaVersion || "не удалось прочитать");
-  addMeta("DNS", amneziaDnsStateText(dns, dnsAttached));
+  if (!dnsCard) {
+    const amneziaVersion = String((item && item.amnezia_version) || "").trim();
+    addMeta("Версия", amneziaVersion || "не удалось прочитать");
+  }
+  if (dnsCard && dns) {
+    addMeta("DNS", amneziaDnsStateText(dns, dnsAttached));
+  }
   const title = document.createElement("div");
   title.className = "amnezia-container-title";
   const dialect = item.dialect ? ` · ${escapeHtml(item.dialect)}` : "";
@@ -672,9 +683,8 @@ function renderAmneziaState(state) {
     body.innerHTML = `<div class="help">Контейнеры AmneziaVPN пока не найдены.</div>`;
   }
   for (const c of containers) {
-    appendAmneziaContainerCard(body, c, dns, {
+    appendAmneziaContainerCard(body, c, {
       userCount: (c.users || []).length,
-      dnsAttached: Object.prototype.hasOwnProperty.call(c, "dns_attached") ? Boolean(c.dns_attached) : null,
     });
   }
   if (dns.present) {
@@ -684,8 +694,8 @@ function renderAmneziaState(state) {
       running: Boolean(dns.running),
       image: dns.image || "",
       version: dns.version || "",
-      amnezia_version: dns.amnezia_version || "",
-    }, dns, {
+    }, {
+      dns,
       dnsAttached: Object.prototype.hasOwnProperty.call(dns, "dns_attached") ? Boolean(dns.dns_attached) : null,
     });
   }

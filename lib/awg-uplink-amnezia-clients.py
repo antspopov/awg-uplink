@@ -1172,7 +1172,6 @@ def status_payload(backend: DockerBackend | None = None) -> dict:
             "name": "amnezia-dns",
             "image": dns_image,
             "version": dns_version,
-            "amnezia_version": "",
             "dns_attached": dns_attached,
         },
         "containers": containers,
@@ -1516,7 +1515,120 @@ AllowedIPs = 10.8.1.1/32
     assert amnezia_connection_name("docs.bfslab.ru", "amadmdeadbeef", admin=True) == "docs.bfslab.ru admin amadmdeadbeef"
     assert amnezia_connection_name("8.8.4.4", "  Office  Phone  ", admin=False) == "8.8.4.4 user Office Phone"
     _host_self_test()
+    _container_card_self_test()
     print("self-test ok")
+
+
+def _container_card_self_test() -> None:
+    class FakeBackend:
+        def __init__(self) -> None:
+            self.present = {"amnezia-awg", "amnezia-dns"}
+            self.running = {"amnezia-awg", "amnezia-dns"}
+            self.files = {
+                ("amnezia-awg", "/opt/amnezia/awg/wg0.conf"): """[Interface]
+PrivateKey = SERVERPRIVATE
+Address = 10.8.1.0/24
+ListenPort = 51820
+Jc = 4
+S3 = 12
+S4 = 12
+H1 = 1
+
+[Peer]
+PublicKey = PUB1
+PresharedKey = PSK
+AllowedIPs = 10.8.1.1/32
+""",
+                ("amnezia-awg", CLIENTS_TABLE): '[{"clientId": "PUB1", "userData": {"clientName": "Phone"}}]',
+            }
+            self.images = {
+                "amnezia-awg": "amneziavpn/amnezia-wg:latest",
+                "amnezia-dns": "amneziavpn/amnezia-dns:latest",
+            }
+
+        def container_exists(self, name: str) -> bool:
+            return name in self.present
+
+        def container_running(self, name: str) -> bool:
+            return name in self.running
+
+        def container_image(self, name: str) -> str:
+            return self.images.get(name, "")
+
+        def container_on_network(self, name: str, network: str) -> bool:
+            return name in self.present and network == "amnezia-dns-net"
+
+        def container_version(self, name: str, dialect: str) -> str:
+            if name not in self.running:
+                return ""
+            if dialect == "dns":
+                return "unbound 1.19.0"
+            if dialect == "awg":
+                return "wireguard-tools v1.0.20210914"
+            return ""
+
+        def read_file(self, name: str, path: str) -> str | None:
+            return self.files.get((name, path))
+
+        def write_file(self, name: str, path: str, text: str) -> None:
+            self.files[(name, path)] = text
+
+        def exec(self, name: str, argv: list[str], *, timeout: float = 20.0) -> subprocess.CompletedProcess:
+            if name == "amnezia-awg" and argv[:2] == ["wg", "show"]:
+                stdout = (
+                    "interface: wg0\n"
+                    "  jc: 4\n"
+                    "  s3: 12\n"
+                    "  s4: 12\n"
+                    "  h1: 1\n"
+                    "peer: PUB1\n"
+                    "  allowed ips: 10.8.1.1/32\n"
+                )
+                return subprocess.CompletedProcess(argv, 0, stdout, "")
+            return subprocess.CompletedProcess(argv, 1, "", "missing")
+
+    saved_which = shutil.which
+    saved_ok = docker_ok
+
+    def fake_which(name: str) -> str | None:
+        if name == "docker":
+            return "/usr/bin/docker"
+        return saved_which(name)
+
+    shutil.which = fake_which  # type: ignore[assignment]
+    globals()["docker_ok"] = lambda backend: True
+    try:
+        payload = status_payload(FakeBackend())
+    finally:
+        shutil.which = saved_which  # type: ignore[assignment]
+        globals()["docker_ok"] = saved_ok
+
+    assert payload["ok"] is True
+    assert payload["vpn_present"] is True
+    assert len(payload["containers"]) == 1
+    vpn = payload["containers"][0]
+    assert vpn["name"] == "amnezia-awg"
+    assert vpn["running"] is True
+    assert vpn["amnezia_version"] == "2.0"
+    assert "dns" not in vpn
+    dns = payload["dns"]
+    assert dns["name"] == "amnezia-dns"
+    assert dns["present"] is True
+    assert dns["running"] is True
+    assert "amnezia_version" not in dns
+    blob = json.dumps(payload)
+    assert "SERVERPRIVATE" not in blob
+    assert "PrivateKey" not in blob
+
+    app_js = Path(__file__).resolve().parents[1] / "webui" / "app.js"
+    source = app_js.read_text(encoding="utf-8")
+    assert "function isAmneziaDnsContainer(item)" in source
+    assert 'if (!dnsCard) {' in source
+    assert 'addMeta("Версия"' in source
+    assert 'if (dnsCard && dns) {' in source
+    assert 'addMeta("DNS"' in source
+    assert "appendAmneziaContainerCard(body, c, dns" not in source
+    assert "amnezia_version: dns.amnezia_version" not in source
 
 
 def _host_self_test() -> None:
