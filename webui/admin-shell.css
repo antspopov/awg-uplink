@@ -920,6 +920,35 @@ select:disabled option {
   }
 }
 
+.access-meta-label {
+  color: var(--muted);
+}
+
+.access-meta-value,
+.access-cert-title {
+  color: var(--text);
+}
+
+.access-cert-card {
+  border-color: var(--line);
+  background: var(--cream-2);
+}
+
+.access-cert-card.is-ok {
+  border-color: rgba(93, 138, 116, 0.45);
+  background: var(--sage-soft);
+}
+
+.access-cert-card.is-warn {
+  border-color: #e2c48a;
+  background: #fff6e4;
+}
+
+.access-cert-card.is-bad {
+  border-color: #e4b8b2;
+  background: #f8e6e2;
+}
+
 @media (max-width: 720px) {
   .admin-nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));

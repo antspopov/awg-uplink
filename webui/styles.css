@@ -2487,6 +2487,78 @@ textarea {
   }
 }
 
+.access-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 0 0;
+}
+
+.access-meta-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.access-meta-value {
+  font-size: 13px;
+  color: var(--text);
+  text-align: right;
+  word-break: break-word;
+}
+
+.access-cert-card {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel2);
+}
+
+.access-cert-card.is-ok {
+  border-color: rgba(93, 138, 116, 0.45);
+  background: rgba(93, 138, 116, 0.08);
+}
+
+.access-cert-card.is-warn {
+  border-color: rgba(183, 121, 31, 0.4);
+  background: rgba(183, 121, 31, 0.08);
+}
+
+.access-cert-card.is-bad {
+  border-color: rgba(180, 35, 44, 0.35);
+  background: rgba(180, 35, 44, 0.07);
+}
+
+.access-cert-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.access-cert-title {
+  font-weight: 700;
+}
+
+.access-cert-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.access-cert-grid .access-meta-value {
+  text-align: left;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .access-cert-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .panel-admin-item {
   display: grid;
   grid-template-columns: minmax(140px, 1fr) minmax(280px, 1.4fr);

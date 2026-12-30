@@ -124,10 +124,25 @@ EOF
   rm -f /etc/nginx/sites-enabled/default
 }
 
+cert_is_reusable() {
+  local cert_path=$1
+  local host=$2
+  [[ -f "$cert_path" ]] || return 1
+  openssl x509 -in "$cert_path" -noout -checkend 0 >/dev/null 2>&1 || return 1
+  openssl x509 -in "$cert_path" -noout -checkend $((30 * 24 * 3600)) >/dev/null 2>&1 || return 1
+  openssl x509 -in "$cert_path" -noout -checkhost "$host" >/dev/null 2>&1 || return 1
+  return 0
+}
+
 setup_self_signed_cert() {
   local cert_path="$SELF_SIGNED_CERT_DIR/fullchain.pem"
   local key_path="$SELF_SIGNED_CERT_DIR/privkey.pem"
   install -d -m 700 "$SELF_SIGNED_CERT_DIR"
+  if [[ -f "$key_path" ]] && cert_is_reusable "$cert_path" "$WEBUI_DOMAIN"; then
+    log "Keeping existing self-signed certificate for $WEBUI_DOMAIN"
+    write_nginx_config "$cert_path" "$key_path"
+    return
+  fi
   log "Generating self-signed certificate for $WEBUI_DOMAIN..."
   openssl req -x509 -nodes -newkey rsa:2048 \
     -keyout "$key_path" \
@@ -142,6 +157,11 @@ setup_self_signed_cert() {
 setup_letsencrypt_cert() {
   local cert_path="/etc/letsencrypt/live/$WEBUI_DOMAIN/fullchain.pem"
   local key_path="/etc/letsencrypt/live/$WEBUI_DOMAIN/privkey.pem"
+  if [[ -f "$key_path" ]] && cert_is_reusable "$cert_path" "$WEBUI_DOMAIN"; then
+    log "Keeping existing Let's Encrypt certificate for $WEBUI_DOMAIN"
+    write_nginx_config "$cert_path" "$key_path"
+    return
+  fi
   install -d -m 755 /var/www/certbot
 
   cat >"$NGINX_SITE_PATH" <<EOF

@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261230-2" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261230-2" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-3" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261230-3" />
   </head>
   <body>
     <div class="app">
@@ -366,31 +366,46 @@
                 <input id="accessDomain" type="text" placeholder="например: panel.example.com" />
                 <div class="help">
                   Если домен задан, он подставляется везде, где клиенту нужен хост. Иначе используется публичный IP.
-                  Сохранение с доменом выпускает сертификат Let's Encrypt.
+                  Сертификат Let's Encrypt выпускается, только если домен изменился, сертификата нет или он скоро истекает.
                 </div>
               </div>
             </div>
-            <div class="mt-health-row">
-              <div class="mt-health-label">Дата сохранения</div>
-              <div class="mt-health-value" id="accessSavedAt">—</div>
+            <div class="access-meta-row">
+              <div class="access-meta-label">Дата сохранения</div>
+              <div class="access-meta-value" id="accessSavedAt">—</div>
             </div>
-            <div class="mt-health-row">
-              <div class="mt-health-label">Сертификат</div>
-              <div class="mt-health-value" id="accessCertStatus">—</div>
+            <div class="access-cert-card" id="accessCertCard">
+              <div class="access-cert-head">
+                <div class="access-cert-title">Сертификат</div>
+                <div class="status" id="accessCertStatus">
+                  <span class="dot dot--unknown"></span>
+                  <span class="status-text">нет данных</span>
+                </div>
+              </div>
+              <div class="access-cert-grid">
+                <div>
+                  <div class="access-meta-label">Тип</div>
+                  <div class="access-meta-value" id="accessCertKind">—</div>
+                </div>
+                <div>
+                  <div class="access-meta-label">Действует до</div>
+                  <div class="access-meta-value" id="accessCertUntil">—</div>
+                </div>
+                <div>
+                  <div class="access-meta-label">Осталось</div>
+                  <div class="access-meta-value" id="accessCertLeft">—</div>
+                </div>
+              </div>
             </div>
-            <div class="mt-health-row">
-              <div class="mt-health-label">Срок сертификата</div>
-              <div class="mt-health-value" id="accessCertUntil">—</div>
-            </div>
-            <div class="mt-health-row">
-              <div class="mt-health-label">Хост для клиентов</div>
-              <div class="mt-health-value" id="accessClientHost">—</div>
+            <div class="access-meta-row">
+              <div class="access-meta-label">Хост для клиентов</div>
+              <div class="access-meta-value" id="accessClientHost">—</div>
             </div>
             <p class="help" id="accessSaveError"></p>
           </div>
 
           <div class="panel-actions">
-            <div class="actions-note">Сохранение получает сертификат и обновляет nginx, если задан домен.</div>
+            <div class="actions-note">Повторное сохранение того же домена и IP оставляет текущий сертификат.</div>
             <button class="btn btn--primary" type="button" id="accessSaveBtn">Сохранить</button>
           </div>
           </div>
@@ -1458,7 +1473,7 @@
           <button class="icon-btn" id="amneziaShareModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
         </div>
         <div class="modal-body">
-          <div class="help">Импортируйте строку или QR в приложение AmneziaVPN. Это доступ к управлению сервером, не конфиг клиента.</div>
+          <div class="help">Импортируйте строку или QR в приложение AmneziaVPN. Это доступ к управлению сервером, не конфиг клиента. Несколько фрагментов QR листаются сами.</div>
           <div class="amnezia-share-grid">
             <div><span class="muted">Хост</span><div id="amneziaShareHost">—</div></div>
             <div><span class="muted">Порт SSH</span><div id="amneziaSharePort">—</div></div>
@@ -1518,7 +1533,7 @@
         </div>
         <div class="modal-body">
           <div class="help">Скопируйте конфиг сейчас. Повторно закрытый ключ панель не показывает.</div>
-          <div class="help">QR крупный и чёрно-белый: его можно считать телефоном с монитора. Нажмите код, чтобы открыть его на весь экран.</div>
+          <div class="help">QR крупный и чёрно-белый: его можно считать телефоном с монитора. Несколько фрагментов листаются сами. Нажмите код, чтобы открыть его на весь экран.</div>
           <div class="amnezia-qr-wrap">
             <button class="amnezia-qr-button" id="amneziaConfigQrBtn" type="button" aria-label="Открыть QR-код на весь экран">
               <canvas id="amneziaConfigQrCanvas" width="560" height="560"></canvas>
@@ -1574,7 +1589,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261230-2"></script>
+    <script src="./app.js?v=20261230-3"></script>
   </body>
 </html>
 

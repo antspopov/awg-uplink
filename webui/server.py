@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import base64
+import calendar
 import hashlib
 import hmac
 import html as html_lib
@@ -1574,39 +1575,189 @@ def _client_facing_host(iface: dict | None = None) -> str:
     return ""
 
 
-def _cert_live_status(domain: str, tls_mode: str) -> dict:
-    mode = str(tls_mode or "self-signed").strip().lower()
+_CERT_RENEW_WITHIN_SEC = 30 * 24 * 3600
+
+
+def _le_live_dir() -> Path:
+    return Path(os.environ.get("AWG_UI_LE_LIVE_DIR", "/etc/letsencrypt/live"))
+
+
+def _self_signed_cert_dir() -> Path:
+    return Path(os.environ.get("AWG_UI_SELF_SIGNED_CERT_DIR", "/etc/ssl/awg-uplink-webui"))
+
+
+def _tls_mode_normalized(tls_mode: str, domain: str = "") -> str:
+    mode = str(tls_mode or "").strip().lower()
     host = str(domain or "").strip()
     if mode in ("letsencrypt", "le") and host:
-        cert_path = Path(f"/etc/letsencrypt/live/{host}/fullchain.pem")
-        kind = "Let's Encrypt"
-    else:
-        cert_path = Path("/etc/ssl/awg-uplink-webui/fullchain.pem")
-        kind = "самоподписанный"
-        mode = "self-signed"
+        return "letsencrypt"
+    return "self-signed"
+
+
+def _cert_paths(domain: str, tls_mode: str) -> tuple[Path, Path, str, str]:
+    mode = _tls_mode_normalized(tls_mode, domain)
+    host = str(domain or "").strip()
+    if mode == "letsencrypt":
+        live = _le_live_dir() / host
+        return live / "fullchain.pem", live / "privkey.pem", mode, "Let's Encrypt"
+    base = _self_signed_cert_dir()
+    return base / "fullchain.pem", base / "privkey.pem", mode, "самоподписанный"
+
+
+def _parse_openssl_enddate(raw: str) -> int:
+    text = str(raw or "").strip()
+    if not text:
+        return 0
+    if "=" in text:
+        text = text.split("=", 1)[-1].strip()
+    text = " ".join(text.replace("GMT", "").replace("UTC", "").split())
+    for fmt in ("%b %d %H:%M:%S %Y", "%b  %d %H:%M:%S %Y"):
+        try:
+            return int(calendar.timegm(time.strptime(text, fmt)))
+        except Exception:
+            continue
+    return 0
+
+
+def _cert_end_unix(cert_path: Path) -> int:
     if not cert_path.is_file():
-        return {
-            "tls_mode": mode,
-            "cert_status": "нет сертификата",
-            "cert_not_after": "",
-            "cert_kind": kind,
-        }
-    not_after = ""
+        return 0
     try:
         rc, out, _ = _run(
             ["openssl", "x509", "-in", str(cert_path), "-noout", "-enddate"],
             timeout=4.0,
         )
-        if rc == 0:
-            not_after = out.strip().split("=", 1)[-1].strip()
     except Exception:
-        not_after = ""
-    return {
-        "tls_mode": "letsencrypt" if mode in ("letsencrypt", "le") else "self-signed",
-        "cert_status": kind,
-        "cert_not_after": not_after,
+        return 0
+    if rc != 0:
+        return 0
+    return _parse_openssl_enddate(out)
+
+
+def _cert_covers_host(cert_path: Path, host: str) -> bool:
+    name = str(host or "").strip()
+    if not name or not cert_path.is_file():
+        return False
+    try:
+        rc, out, _ = _run(
+            ["openssl", "x509", "-in", str(cert_path), "-noout", "-checkhost", name],
+            timeout=4.0,
+        )
+    except Exception:
+        return False
+    text = (out or "").strip().lower()
+    return rc == 0 and "does match" in text
+
+
+def _cert_not_after_label(end_unix: int) -> str:
+    if end_unix <= 0:
+        return ""
+    try:
+        stamp = time.gmtime(end_unix)
+        months = (
+            "января",
+            "февраля",
+            "марта",
+            "апреля",
+            "мая",
+            "июня",
+            "июля",
+            "августа",
+            "сентября",
+            "октября",
+            "ноября",
+            "декабря",
+        )
+        return f"{stamp.tm_mday} {months[stamp.tm_mon - 1]} {stamp.tm_year}, {stamp.tm_hour:02d}:{stamp.tm_min:02d} UTC"
+    except Exception:
+        return ""
+
+
+def _cert_days_left_label(days_left: int | None, state: str) -> str:
+    if state == "missing":
+        return "—"
+    if days_left is None:
+        return "—"
+    if state == "expired" or days_left < 0:
+        return "истёк"
+    if days_left == 0:
+        return "меньше суток"
+    if days_left == 1:
+        return "1 день"
+    if 2 <= days_left <= 4:
+        return f"{days_left} дня"
+    return f"{days_left} дн."
+
+
+def _cert_state_from_end(end_unix: int, now: int | None = None) -> tuple[str, str, int | None]:
+    current = int(now if now is not None else time.time())
+    if end_unix <= 0:
+        return "missing", "нет сертификата", None
+    remaining = end_unix - current
+    days_left = remaining // 86400
+    if remaining <= 0:
+        return "expired", "истёк", days_left
+    if remaining <= _CERT_RENEW_WITHIN_SEC:
+        return "expiring", "скоро истекает", days_left
+    return "valid", "действителен", days_left
+
+
+def _cert_live_status(domain: str, tls_mode: str) -> dict:
+    cert_path, key_path, mode, kind = _cert_paths(domain, tls_mode)
+    host = str(domain or "").strip() or "wb.ru"
+    empty = {
+        "tls_mode": mode,
+        "cert_status": "нет сертификата",
+        "cert_state": "missing",
+        "cert_state_label": "нет сертификата",
+        "cert_not_after": "",
+        "cert_not_after_unix": 0,
+        "cert_days_left": None,
+        "cert_days_left_label": "—",
         "cert_kind": kind,
+        "cert_reusable": False,
     }
+    if not cert_path.is_file() or not key_path.is_file():
+        return empty
+    end_unix = _cert_end_unix(cert_path)
+    if end_unix <= 0:
+        empty["cert_status"] = "ошибка чтения"
+        empty["cert_state"] = "error"
+        empty["cert_state_label"] = "ошибка чтения"
+        return empty
+    state, label, days_left = _cert_state_from_end(end_unix)
+    covers = _cert_covers_host(cert_path, host)
+    if mode == "letsencrypt" and not covers:
+        state, label = "mismatch", "домен не совпадает"
+    reusable = covers and state == "valid"
+    not_after = _cert_not_after_label(end_unix)
+    return {
+        "tls_mode": mode,
+        "cert_status": label,
+        "cert_state": state,
+        "cert_state_label": label,
+        "cert_not_after": not_after,
+        "cert_not_after_unix": end_unix,
+        "cert_days_left": days_left,
+        "cert_days_left_label": _cert_days_left_label(days_left, state),
+        "cert_kind": kind,
+        "cert_reusable": reusable,
+    }
+
+
+def _access_tls_needs_apply(domain: str) -> bool:
+    host = str(domain or "").strip()
+    mode = "letsencrypt" if host else "self-signed"
+    env_mode_raw = _read_webui_env_value("AWG_UI_TLS_MODE", "self-signed").strip().lower()
+    env_domain = _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
+    env_mode = "letsencrypt" if env_mode_raw in ("letsencrypt", "le") else "self-signed"
+    expected_domain = host or "wb.ru"
+    if env_mode != mode:
+        return True
+    if env_domain.lower() != expected_domain.lower():
+        return True
+    live = _cert_live_status(host, mode)
+    return not bool(live.get("cert_reusable"))
 
 
 def _ipv4_literal_ok(s: str) -> bool:
@@ -3531,7 +3682,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "save_error": str(access.get("save_error") or ""),
             "tls_mode": live.get("tls_mode") or tls_mode,
             "cert_status": str(live.get("cert_status") or access.get("cert_status") or ""),
+            "cert_state": str(live.get("cert_state") or ""),
+            "cert_state_label": str(live.get("cert_state_label") or live.get("cert_status") or ""),
             "cert_not_after": str(live.get("cert_not_after") or access.get("cert_not_after") or ""),
+            "cert_not_after_unix": int(live.get("cert_not_after_unix") or 0),
+            "cert_days_left": live.get("cert_days_left"),
+            "cert_days_left_label": str(live.get("cert_days_left_label") or ""),
             "cert_kind": live.get("cert_kind") or "",
         }
 
@@ -3597,7 +3753,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         }
         self._store_access_config(draft)
         try:
-            live = self._apply_access_tls(domain)
+            if _access_tls_needs_apply(domain):
+                live = self._apply_access_tls(domain)
+            else:
+                mode = "letsencrypt" if domain else "self-signed"
+                tls_domain = domain or "wb.ru"
+                self._set_webui_env_key("AWG_UI_DOMAIN", tls_domain)
+                self._set_webui_env_key("AWG_UI_TLS_MODE", mode)
+                live = _cert_live_status(domain, mode)
         except Exception as ex:
             draft["save_status"] = "error"
             draft["save_error"] = str(ex)
@@ -6202,6 +6365,117 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         super().log_message(fmt, *args)
 
 
+def _self_test_write_cert(cert_path: Path, key_path: Path, host: str, days: int) -> None:
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-nodes",
+            "-newkey",
+            "rsa:2048",
+            "-keyout",
+            str(key_path),
+            "-out",
+            str(cert_path),
+            "-days",
+            str(days),
+            "-subj",
+            f"/CN={host}",
+            "-addext",
+            f"subjectAltName=DNS:{host}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def self_test() -> None:
+    import tempfile
+
+    parsed = _parse_openssl_enddate("notAfter=Mar 30 10:47:00 2027 GMT")
+    assert parsed > 0
+    state, label, days_left = _cert_state_from_end(int(time.time()) + 90 * 86400)
+    assert state == "valid" and label == "действителен" and days_left >= 89
+    state, label, _ = _cert_state_from_end(int(time.time()) + 10 * 86400)
+    assert state == "expiring" and label == "скоро истекает"
+    state, label, _ = _cert_state_from_end(int(time.time()) - 10)
+    assert state == "expired" and label == "истёк"
+
+    saved_env = {
+        key: os.environ.get(key)
+        for key in (
+            "AWG_WEBUI_CFG_DIR",
+            "AWG_UI_LE_LIVE_DIR",
+            "AWG_UI_SELF_SIGNED_CERT_DIR",
+            "AWG_UI_DOMAIN",
+            "AWG_UI_TLS_MODE",
+        )
+    }
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "cfg"
+            le_dir = root / "le"
+            self_dir = root / "self"
+            cfg.mkdir()
+            os.environ["AWG_WEBUI_CFG_DIR"] = str(cfg)
+            os.environ["AWG_UI_LE_LIVE_DIR"] = str(le_dir)
+            os.environ["AWG_UI_SELF_SIGNED_CERT_DIR"] = str(self_dir)
+            os.environ.pop("AWG_UI_DOMAIN", None)
+            os.environ.pop("AWG_UI_TLS_MODE", None)
+
+            missing = _cert_live_status("docs.example.test", "letsencrypt")
+            assert missing["cert_state"] == "missing"
+            assert _access_tls_needs_apply("docs.example.test") is True
+
+            host = "docs.example.test"
+            live = le_dir / host
+            _self_test_write_cert(live / "fullchain.pem", live / "privkey.pem", host, 90)
+            (cfg / "webui.env").write_text(
+                f"AWG_UI_DOMAIN={host}\nAWG_UI_TLS_MODE=letsencrypt\n",
+                encoding="utf-8",
+            )
+            status = _cert_live_status(host, "letsencrypt")
+            assert status["cert_state"] == "valid"
+            assert status["cert_kind"] == "Let's Encrypt"
+            assert status["cert_reusable"] is True
+            assert status["cert_not_after"]
+            assert "дн." in status["cert_days_left_label"] or "дня" in status["cert_days_left_label"]
+            assert _access_tls_needs_apply(host) is False
+            assert _access_tls_needs_apply("other.example.test") is True
+
+            short = le_dir / "soon.example.test"
+            _self_test_write_cert(short / "fullchain.pem", short / "privkey.pem", "soon.example.test", 10)
+            (cfg / "webui.env").write_text(
+                "AWG_UI_DOMAIN=soon.example.test\nAWG_UI_TLS_MODE=letsencrypt\n",
+                encoding="utf-8",
+            )
+            soon = _cert_live_status("soon.example.test", "letsencrypt")
+            assert soon["cert_state"] == "expiring"
+            assert soon["cert_reusable"] is False
+            assert _access_tls_needs_apply("soon.example.test") is True
+
+            _self_test_write_cert(self_dir / "fullchain.pem", self_dir / "privkey.pem", "wb.ru", 90)
+            (cfg / "webui.env").write_text(
+                "AWG_UI_DOMAIN=wb.ru\nAWG_UI_TLS_MODE=self-signed\n",
+                encoding="utf-8",
+            )
+            local = _cert_live_status("", "self-signed")
+            assert local["cert_state"] == "valid"
+            assert local["cert_kind"] == "самоподписанный"
+            assert _access_tls_needs_apply("") is False
+    finally:
+        for key, value in saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    print("self-test ok")
+
+
 def main():
     parser = argparse.ArgumentParser(description="AWG Split Gate web UI (static) with digest-style login")
     parser.add_argument("--host", default=os.environ.get("AWG_WEBUI_HOST", "127.0.0.1"))
@@ -6253,5 +6527,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--self-test" in sys.argv:
+        self_test()
+    else:
+        main()
 

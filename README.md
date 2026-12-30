@@ -162,7 +162,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 | `/etc/awg-uplink-webui/webui.env` | Параметры сервера UI: хост, порт, `AWG_WEBUI_BASE_PATH`, домен и режим TLS для MTProto/Web, `AWG_UI_MASK_PORT` и др. При первом запуске `AWG_UI_USER` / `AWG_UI_PASS` переносятся в хешированное хранилище, после чего `AWG_UI_PASS` из файла убирается. |
 | `/etc/awg-uplink-webui/admins.json` | Администраторы панели: логин, scrypt-хеш пароля и HA1 для digest-входа. Права `0600`. |
 | `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress и режим маршрутизации |
-| `/etc/awg-uplink-webui/access.json` | Публичный IP и домен для входящих подключений, статус сохранения и сертификата |
+| `/etc/awg-uplink-webui/access.json` | Публичный IP и домен для входящих подключений, статус сохранения и сертификата. Повторное сохранение того же домена не перевыпускает действующий сертификат |
 | `/etc/awg-uplink-webui/tunnels.json` | Два туннеля (вкл/выкл), failover, список ping-целей |
 | `/etc/awg-uplink-webui/georouting.json` | Режимы georouting, списки, целевой интерфейс |
 | `/etc/awg-uplink-webui/dns.json` | DNS upstream, dnscrypt, брандмауэр по портам, опции AmneziaDNS |

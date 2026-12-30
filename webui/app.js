@@ -774,9 +774,38 @@ async function refreshAmneziaState() {
 let amneziaQrText = "";
 let amneziaQrChunks = [];
 let amneziaQrChunkIndex = 0;
+let amneziaQrRotateTimer = 0;
+let amneziaQrRotateBusy = false;
+const AMNEZIA_QR_ROTATE_MS = 2000;
 
 function currentAmneziaUserQrText() {
   return amneziaQrChunks[amneziaQrChunkIndex] || amneziaQrText;
+}
+
+function stopAmneziaUserQrRotate() {
+  if (amneziaQrRotateTimer) {
+    clearInterval(amneziaQrRotateTimer);
+    amneziaQrRotateTimer = 0;
+  }
+}
+
+function startAmneziaUserQrRotate() {
+  if (amneziaQrRotateTimer || amneziaQrChunks.length <= 1) return;
+  amneziaQrRotateTimer = setInterval(() => {
+    const overlay = $("amneziaConfigModalOverlay");
+    if (!overlay || overlay.classList.contains("hidden") || amneziaQrChunks.length <= 1) {
+      stopAmneziaUserQrRotate();
+      return;
+    }
+    if (amneziaQrRotateBusy) return;
+    amneziaQrChunkIndex = (amneziaQrChunkIndex + 1) % amneziaQrChunks.length;
+    amneziaQrRotateBusy = true;
+    renderAmneziaQr(amneziaQrText)
+      .catch(() => {})
+      .finally(() => {
+        amneziaQrRotateBusy = false;
+      });
+  }, AMNEZIA_QR_ROTATE_MS);
 }
 
 function amneziaQrPixelSize(kind) {
@@ -851,7 +880,7 @@ async function renderAmneziaQr(text, chunks) {
   if (nav) nav.classList.toggle("hidden", total <= 1);
   if (meta) {
     meta.textContent = total > 1
-      ? `QR ${amneziaQrChunkIndex + 1} из ${total}. В приложении AmneziaVPN отсканируйте все коды по очереди.`
+      ? `QR ${amneziaQrChunkIndex + 1} из ${total}. Коды листаются сами, в приложении AmneziaVPN отсканируйте все фрагменты.`
       : "QR для приложения AmneziaVPN";
   }
   if (!shown) {
@@ -867,6 +896,7 @@ async function renderAmneziaQr(text, chunks) {
     qrBtn.disabled = false;
     const scanOpen = !$("amneziaQrScanOverlay").classList.contains("hidden");
     if (scanOpen) await drawAmneziaQr($("amneziaConfigQrScanCanvas"), shown, amneziaQrPixelSize("scan"));
+    startAmneziaUserQrRotate();
   } catch {
     const ctx = canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -897,6 +927,7 @@ async function openAmneziaQrScan() {
 }
 
 function clearAmneziaConfigModal() {
+  stopAmneziaUserQrRotate();
   closeAmneziaQrScan();
   amneziaQrText = "";
   amneziaQrChunks = [];
@@ -911,8 +942,37 @@ function clearAmneziaConfigModal() {
 
 let amneziaShareChunks = [];
 let amneziaShareChunkIndex = 0;
+let amneziaShareQrRotateTimer = 0;
+let amneziaShareQrRotateBusy = false;
+
+function stopAmneziaShareQrRotate() {
+  if (amneziaShareQrRotateTimer) {
+    clearInterval(amneziaShareQrRotateTimer);
+    amneziaShareQrRotateTimer = 0;
+  }
+}
+
+function startAmneziaShareQrRotate() {
+  if (amneziaShareQrRotateTimer || amneziaShareChunks.length <= 1) return;
+  amneziaShareQrRotateTimer = setInterval(() => {
+    const overlay = $("amneziaShareModalOverlay");
+    if (!overlay || overlay.classList.contains("hidden") || amneziaShareChunks.length <= 1) {
+      stopAmneziaShareQrRotate();
+      return;
+    }
+    if (amneziaShareQrRotateBusy) return;
+    amneziaShareChunkIndex = (amneziaShareChunkIndex + 1) % amneziaShareChunks.length;
+    amneziaShareQrRotateBusy = true;
+    renderAmneziaShareQr()
+      .catch(() => {})
+      .finally(() => {
+        amneziaShareQrRotateBusy = false;
+      });
+  }, AMNEZIA_QR_ROTATE_MS);
+}
 
 function clearAmneziaShareModal() {
+  stopAmneziaShareQrRotate();
   amneziaShareChunks = [];
   amneziaShareChunkIndex = 0;
   $("amneziaShareHost").textContent = "—";
@@ -936,7 +996,7 @@ async function renderAmneziaShareQr() {
   $("amneziaShareQrPrevBtn").disabled = amneziaShareChunkIndex <= 0;
   $("amneziaShareQrNextBtn").disabled = amneziaShareChunkIndex >= total - 1;
   $("amneziaShareQrMeta").textContent = total > 1
-    ? `QR ${amneziaShareChunkIndex + 1} из ${total}. В приложении AmneziaVPN отсканируйте все коды по очереди.`
+    ? `QR ${amneziaShareChunkIndex + 1} из ${total}. Коды листаются сами, в приложении AmneziaVPN отсканируйте все фрагменты.`
     : "QR для приложения AmneziaVPN";
   if (!chunk) {
     const ctx = canvas.getContext("2d");
@@ -945,6 +1005,7 @@ async function renderAmneziaShareQr() {
   }
   try {
     await drawAmneziaQr(canvas, chunk, amneziaQrPixelSize("modal"));
+    startAmneziaShareQrRotate();
   } catch {
     err.classList.remove("hidden");
   }
@@ -3670,6 +3731,25 @@ function formatAccessSavedAt(ts) {
   }
 }
 
+function formatAccessCertUntil(cfg) {
+  const unix = Number(cfg && cfg.cert_not_after_unix ? cfg.cert_not_after_unix : 0);
+  if (unix > 0) {
+    try {
+      return new Date(unix * 1000).toLocaleString("ru-RU", {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      /* fall through */
+    }
+  }
+  const raw = String((cfg && cfg.cert_not_after) || "").trim();
+  return raw || "—";
+}
+
 function renderAccessConfig(cfg) {
   const data = cfg && typeof cfg === "object" ? cfg : {};
   const ipEl = document.getElementById("accessPublicIp");
@@ -3682,14 +3762,34 @@ function renderAccessConfig(cfg) {
   }
   const savedAt = document.getElementById("accessSavedAt");
   if (savedAt) savedAt.textContent = formatAccessSavedAt(data.saved_at);
-  const cert = document.getElementById("accessCertStatus");
-  if (cert) cert.textContent = String(data.cert_status || data.cert_kind || "—");
+  const kind = document.getElementById("accessCertKind");
+  if (kind) kind.textContent = String(data.cert_kind || "—");
   const until = document.getElementById("accessCertUntil");
-  if (until) until.textContent = String(data.cert_not_after || "—");
+  if (until) until.textContent = formatAccessCertUntil(data);
+  const left = document.getElementById("accessCertLeft");
+  if (left) left.textContent = String(data.cert_days_left_label || "—");
   const host = document.getElementById("accessClientHost");
   if (host) host.textContent = String(data.client_host || "—");
   const err = document.getElementById("accessSaveError");
   if (err) err.textContent = String(data.save_error || "");
+  const certState = String(data.cert_state || "");
+  const certLabel = String(data.cert_state_label || data.cert_status || "нет данных");
+  const certCard = document.getElementById("accessCertCard");
+  if (certCard) {
+    certCard.classList.remove("is-ok", "is-warn", "is-bad");
+    if (certState === "valid") certCard.classList.add("is-ok");
+    else if (certState === "expiring") certCard.classList.add("is-warn");
+    else if (certState) certCard.classList.add("is-bad");
+  }
+  if (certState === "valid") {
+    setStatusById("accessCertStatus", "dot--ok", certLabel);
+  } else if (certState === "expiring") {
+    setStatusById("accessCertStatus", "dot--warn", certLabel);
+  } else if (certState) {
+    setStatusById("accessCertStatus", "dot--bad", certLabel);
+  } else {
+    setStatusById("accessCertStatus", "dot--unknown", certLabel);
+  }
   const status = String(data.save_status || "");
   if (status === "ok") {
     setStatusById("accessSaveStatus", "dot--ok", "сохранено");
@@ -3723,7 +3823,7 @@ function initAccessPanel() {
       btn.disabled = true;
       setStatusById("accessSaveStatus", "dot--warn", "сохраняется");
       const res = await withBusyOverlay(
-        body.domain ? "Сохраняем доступ и получаем сертификат…" : "Сохраняем конфигурацию доступа…",
+        "Сохраняем конфигурацию доступа…",
         async () => postJsonAwaitTask("/api/access/save", body, 5 * 60 * 1000),
       );
       renderAccessConfig(res || {});
