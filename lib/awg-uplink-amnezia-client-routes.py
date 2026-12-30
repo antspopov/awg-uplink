@@ -39,6 +39,7 @@ INGRESS_NAT_COMMENT = "awg-amnezia-client-ingress-snat"
 TUNNEL_NAT_COMMENT = "awg-amnezia-client-tunnel-snat"
 COMMON_WG_EGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-egress-snat"
 COMMON_WG_INGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-ingress-snat"
+COMMON_WG_TUNNEL_NAT_COMMENT = "awg-amnezia-client-common-wg-tunnel-snat"
 CONTAINER_MASQUERADE_OIFS = ("eth0", "eth1")
 IFACE_APPLY_STATE = Path("/run/awg-webui-ifaces.state")
 DEFAULT_WG_SUBNET = "10.8.1.0/24"
@@ -308,6 +309,16 @@ def global_route_mode(env: dict[str, str], iface_json: dict | None = None) -> st
     return mode
 
 
+def effective_common_kernel_mode(env: dict[str, str], global_mode: str) -> str:
+    """Kernel path for «Общий (директ)»: mirrors docker bridge under georouting (ROUTE_MODE in env)."""
+    if global_mode == ROUTE_GEO:
+        base = str(env.get("ROUTE_MODE") or "egress").strip().lower()
+        return ROUTE_TUNNEL if base == "tunnel" else ROUTE_EGRESS
+    if global_mode == ROUTE_TUNNEL:
+        return ROUTE_TUNNEL
+    return ROUTE_EGRESS
+
+
 @dataclass(frozen=True)
 class ClientOverride:
     container: str
@@ -553,6 +564,19 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
         if len(parts) == 3:
             run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
     teardown_common_wg_snat(str(data.get("COMMON_WG_SNAT") or ""))
+    common_rule = str(data.get("COMMON_WG_IP_RULE") or "").strip()
+    if common_rule:
+        parts = common_rule.split(":")
+        if len(parts) >= 3:
+            wg_net, prio, table = parts[0], parts[1], parts[2]
+            run(
+                ["ip", "rule", "del", "from", wg_net, "table", table, "priority", prio],
+                check=False,
+            )
+            run(["ip", "rule", "del", "from", wg_net, "table", table], check=False)
+    wg_for_masq = str(data.get("WG_SUBNET_FOR_MASQ") or DEFAULT_WG_SUBNET).strip()
+    for container in [c for c in str(data.get("MASQUERADE_CONTAINERS") or "").split() if c]:
+        restore_container_wg_masquerade(container, wg_for_masq)
     state_path.unlink(missing_ok=True)
 
 
@@ -589,6 +613,38 @@ def container_masquerade_delete_argv(wg_subnet: str, oif: str) -> list[str]:
         "-j",
         "MASQUERADE",
     ]
+
+
+def container_masquerade_add_argv(wg_subnet: str, oif: str) -> list[str]:
+    return [
+        "iptables",
+        "-t",
+        "nat",
+        "-A",
+        "POSTROUTING",
+        "-s",
+        wg_subnet,
+        "-o",
+        oif,
+        "-j",
+        "MASQUERADE",
+    ]
+
+
+def restore_container_wg_masquerade(container: str, wg_subnet: str) -> None:
+    if not shutil.which("docker"):
+        return
+    if run(["docker", "inspect", "-f", "{{.Id}}", container], check=False).returncode != 0:
+        return
+    for oif in CONTAINER_MASQUERADE_OIFS:
+        check_argv = container_masquerade_add_argv(wg_subnet, oif)
+        check_argv[3] = "-C"
+        if run(["docker", "exec", container, *check_argv], check=False).returncode == 0:
+            continue
+        run(
+            ["docker", "exec", container, *container_masquerade_add_argv(wg_subnet, oif)],
+            check=False,
+        )
 
 
 def strip_container_wg_masquerade(container: str, wg_subnet: str) -> None:
@@ -732,20 +788,116 @@ def _iptables_common_wg_ingress_snat(wg_subnet: str, ing: str, oif: str) -> None
         )
 
 
-def apply_common_wg_host_snat(env: dict[str, str], wg_subnet: str) -> list[str]:
-    """SNAT for users still on common mode; per-/32 override rules stay at chain head."""
+def plan_common_wg_ip_rule(
+    env: dict[str, str],
+    wg_subnet: str,
+    kernel_mode: str,
+    dock_prio: int,
+) -> dict[str, str] | None:
+    if kernel_mode != ROUTE_TUNNEL:
+        return None
+    policy_tab = str(env.get("TUN_TABLE") or "203").strip() or "203"
+    return {"subnet": wg_subnet, "prio": str(dock_prio), "table": policy_tab}
+
+
+def _iptables_common_wg_tunnel_snat(wg_subnet: str, tun_src: str, tunnel_iface: str) -> None:
+    check = run(
+        [
+            "iptables",
+            "-t",
+            "nat",
+            "-C",
+            "POSTROUTING",
+            "-s",
+            wg_subnet,
+            "!",
+            "-d",
+            wg_subnet,
+            "-o",
+            tunnel_iface,
+            "-j",
+            "SNAT",
+            "--to-source",
+            tun_src,
+            "-m",
+            "comment",
+            "--comment",
+            COMMON_WG_TUNNEL_NAT_COMMENT,
+        ],
+        check=False,
+    )
+    if check.returncode != 0:
+        run(
+            [
+                "iptables",
+                "-t",
+                "nat",
+                "-A",
+                "POSTROUTING",
+                "-s",
+                wg_subnet,
+                "!",
+                "-d",
+                wg_subnet,
+                "-o",
+                tunnel_iface,
+                "-j",
+                "SNAT",
+                "--to-source",
+                tun_src,
+                "-m",
+                "comment",
+                "--comment",
+                COMMON_WG_TUNNEL_NAT_COMMENT,
+            ],
+            check=False,
+        )
+
+
+def apply_common_wg_host_policy(
+    env: dict[str, str],
+    wg_subnet: str,
+    *,
+    global_mode: str,
+    dock_prio: int,
+    tunnel_src: str,
+    tunnel_iface: str,
+) -> tuple[list[str], str]:
+    """Host policy for «Общий (директ)»; per-/32 override SNAT stays at chain head (-I)."""
     specs: list[str] = []
+    kernel_mode = effective_common_kernel_mode(env, global_mode)
+    common_ip_rule = ""
+
+    ip_rule_plan = plan_common_wg_ip_rule(env, wg_subnet, kernel_mode, dock_prio)
+    if ip_rule_plan and os.geteuid() == 0:
+        subnet = ip_rule_plan["subnet"]
+        table = ip_rule_plan["table"]
+        prio = ip_rule_plan["prio"]
+        run(["ip", "rule", "del", "from", subnet, "table", table], check=False)
+        run(
+            ["ip", "rule", "add", "from", subnet, "table", table, "priority", prio],
+            check=False,
+        )
+        common_ip_rule = f"{subnet}:{prio}:{table}"
+
+    if not shutil.which("iptables"):
+        return specs, common_ip_rule
+
     plan = plan_common_wg_egress_snat(env, wg_subnet)
-    if not plan or not shutil.which("iptables"):
-        return specs
-    _iptables_common_wg_egress_snat(plan["subnet"], plan["egress_ip"], plan["oif"])
-    specs.append(f"{plan['subnet']}:{plan['egress_ip']}:{plan['oif']}:common-eg")
-    ing = str(env.get("INGRESS_IP") or "").strip()
-    idev = str(env.get("INGRESS_DEV") or plan["oif"]).strip()
-    if env.get("INGRESS_ENABLED", "0") == "1" and ing and ing != plan["egress_ip"]:
-        _iptables_common_wg_ingress_snat(wg_subnet, ing, idev)
-        specs.append(f"{wg_subnet}:{ing}:{idev}:common-ing")
-    return specs
+    if plan:
+        _iptables_common_wg_egress_snat(plan["subnet"], plan["egress_ip"], plan["oif"])
+        specs.append(f"{plan['subnet']}:{plan['egress_ip']}:{plan['oif']}:common-eg")
+        ing = str(env.get("INGRESS_IP") or "").strip()
+        idev = str(env.get("INGRESS_DEV") or plan["oif"]).strip()
+        if env.get("INGRESS_ENABLED", "0") == "1" and ing and ing != plan["egress_ip"]:
+            _iptables_common_wg_ingress_snat(wg_subnet, ing, idev)
+            specs.append(f"{wg_subnet}:{ing}:{idev}:common-ing")
+
+    if kernel_mode == ROUTE_TUNNEL and tunnel_src and tunnel_iface:
+        _iptables_common_wg_tunnel_snat(wg_subnet, tunnel_src, tunnel_iface)
+        specs.append(f"{wg_subnet}:{tunnel_src}:{tunnel_iface}:common-tun")
+
+    return specs, common_ip_rule
 
 
 def teardown_common_wg_snat(specs: str) -> None:
@@ -790,6 +942,36 @@ def teardown_common_wg_snat(specs: str) -> None:
                     break
         elif kind == "common-eg":
             comment = COMMON_WG_EGRESS_NAT_COMMENT
+            while True:
+                proc = run(
+                    [
+                        "iptables",
+                        "-t",
+                        "nat",
+                        "-D",
+                        "POSTROUTING",
+                        "-s",
+                        wg_subnet,
+                        "!",
+                        "-d",
+                        wg_subnet,
+                        "-o",
+                        oif,
+                        "-j",
+                        "SNAT",
+                        "--to-source",
+                        snat_ip,
+                        "-m",
+                        "comment",
+                        "--comment",
+                        comment,
+                    ],
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
+        elif kind == "common-tun":
+            comment = COMMON_WG_TUNNEL_NAT_COMMENT
             while True:
                 proc = run(
                     [
@@ -988,9 +1170,12 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
 
     if policy.egress_rule_hosts:
         _table_default_egress(env, egress_table)
-    if policy.tunnel_rule_hosts:
+    kernel_mode_common = effective_common_kernel_mode(env, policy.global_mode)
+    if policy.tunnel_rule_hosts or kernel_mode_common == ROUTE_TUNNEL:
         if not _table_default_tunnel(env, tun_table):
-            return False, "tunnel override requested but active tunnel is not UP"
+            if policy.tunnel_rule_hosts:
+                return False, "tunnel override requested but active tunnel is not UP"
+            return False, "gateway tunnel mode requires active tunnel for common WG clients"
 
     ip_rules: list[str] = []
     for (host, table), prio in zip(rule_hosts, prios, strict=True):
@@ -1012,7 +1197,14 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
             _iptables_snat_insert(host, snat_ip, oif, kind, ingress_ip=ingress_ip)
 
     wg_subnet = wg_subnet_from_env(env)
-    common_wg_snat_specs = apply_common_wg_host_snat(env, wg_subnet)
+    common_wg_snat_specs, common_ip_rule = apply_common_wg_host_policy(
+        env,
+        wg_subnet,
+        global_mode=policy.global_mode,
+        dock_prio=dock_prio,
+        tunnel_src=tunnel_src,
+        tunnel_iface=tunnel_iface,
+    )
 
     wg_route = ""
     bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
@@ -1032,6 +1224,12 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         + wg_route
         + "\nCOMMON_WG_SNAT="
         + " ".join(common_wg_snat_specs)
+        + "\nCOMMON_WG_IP_RULE="
+        + common_ip_rule
+        + "\nMASQUERADE_CONTAINERS="
+        + " ".join(sorted(containers))
+        + "\nWG_SUBNET_FOR_MASQ="
+        + wg_subnet
         + "\n",
         encoding="utf-8",
     )
@@ -1199,6 +1397,49 @@ def self_test() -> None:
     override_ips = set(mixed.egress_rule_hosts) | set(mixed.tunnel_rule_hosts)
     assert "10.8.1.99" not in override_ips
     assert plan_common_wg_egress_snat(env_stub, DEFAULT_WG_SUBNET) is not None
+
+    assert effective_common_kernel_mode({"ROUTE_MODE": "tunnel"}, ROUTE_GEO) == ROUTE_TUNNEL
+    assert effective_common_kernel_mode({"ROUTE_MODE": "egress"}, ROUTE_GEO) == ROUTE_EGRESS
+    assert effective_common_kernel_mode(env_stub, ROUTE_TUNNEL) == ROUTE_TUNNEL
+    assert effective_common_kernel_mode(env_stub, ROUTE_EGRESS) == ROUTE_EGRESS
+    tun_rule = plan_common_wg_ip_rule(
+        {**env_stub, "TUN_TABLE": "203"},
+        DEFAULT_WG_SUBNET,
+        ROUTE_TUNNEL,
+        73,
+    )
+    assert tun_rule == {"subnet": DEFAULT_WG_SUBNET, "prio": "73", "table": "203"}
+    assert plan_common_wg_ip_rule(env_stub, DEFAULT_WG_SUBNET, ROUTE_EGRESS, 73) is None
+    add_masq = container_masquerade_add_argv(DEFAULT_WG_SUBNET, "eth0")
+    assert add_masq[3] == "-A" and add_masq[-1] == "MASQUERADE"
+    restore_check = container_masquerade_add_argv(DEFAULT_WG_SUBNET, "eth1")
+    restore_check[3] = "-C"
+    assert restore_check[3] == "-C"
+    if shutil.which("iptables"):
+        specs, ip_rule = apply_common_wg_host_policy(
+            env_stub,
+            DEFAULT_WG_SUBNET,
+            global_mode=ROUTE_TUNNEL,
+            dock_prio=73,
+            tunnel_src="198.51.100.5",
+            tunnel_iface="awg-uplink",
+        )
+        assert any(s.endswith(":common-tun") for s in specs)
+        assert any(s.endswith(":common-eg") for s in specs)
+        if os.geteuid() == 0:
+            assert ip_rule == f"{DEFAULT_WG_SUBNET}:73:203"
+        specs_eg, ip_rule_eg = apply_common_wg_host_policy(
+            env_stub,
+            DEFAULT_WG_SUBNET,
+            global_mode=ROUTE_EGRESS,
+            dock_prio=73,
+            tunnel_src="198.51.100.5",
+            tunnel_iface="awg-uplink",
+        )
+        assert not any(s.endswith(":common-tun") for s in specs_eg)
+        assert ip_rule_eg == ""
+    tun_common_line = f"{DEFAULT_WG_SUBNET}:198.51.100.5:awg-uplink:common-tun"
+    assert tun_common_line.endswith(":common-tun")
 
     print("self-test ok")
 
