@@ -1512,7 +1512,7 @@ AllowedIPs = 10.8.1.1/32
     assert usable_client_host("docs.bfslab.ru") == "docs.bfslab.ru"
     assert amnezia_connection_name("docs.bfslab.ru", "phone", admin=False) == "docs.bfslab.ru user phone"
     assert amnezia_connection_name("168.222.192.214", "phone", admin=False) == "168.222.192.214 user phone"
-    assert amnezia_connection_name("docs.bfslab.ru", "amadmdeadbeef", admin=True) == "docs.bfslab.ru admin amadmdeadbeef"
+    assert amnezia_connection_name("docs.bfslab.ru", "antspopov_phone", admin=True) == "docs.bfslab.ru admin antspopov_phone"
     assert amnezia_connection_name("8.8.4.4", "  Office  Phone  ", admin=False) == "8.8.4.4 user Office Phone"
     _host_self_test()
     _container_card_self_test()

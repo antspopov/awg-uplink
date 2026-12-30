@@ -492,12 +492,19 @@ def share_endpoint() -> tuple[str, int]:
     return host, ssh_port()
 
 
-def _connection_name(host: str, username: str) -> str:
+def _admin_label(row: dict) -> str:
+    display = re.sub(r"\s+", " ", str(row.get("name") or "")).strip()
+    if display:
+        return display
+    return re.sub(r"\s+", " ", str(row.get("username") or "")).strip()
+
+
+def _connection_name(host: str, label: str) -> str:
     mod = _clients_module()
     if mod is not None and hasattr(mod, "amnezia_connection_name"):
-        return str(mod.amnezia_connection_name(host, username, admin=True))
+        return str(mod.amnezia_connection_name(host, label, admin=True))
     host_text = str(host or "").strip()
-    user_text = re.sub(r"\s+", " ", str(username or "")).strip()
+    user_text = re.sub(r"\s+", " ", str(label or "")).strip()
     return " ".join(part for part in (host_text, "admin", user_text) if part)
 
 
@@ -677,7 +684,7 @@ def build_share(row: dict, private_text: str) -> dict:
     containers, default, dns1, dns2 = read_share_containers()
     payload = {
         "format_version": FORMAT_VERSION,
-        "description": _connection_name(host, username),
+        "description": _connection_name(host, _admin_label(row)),
         "hostName": host,
         "userName": username,
         "password": private_text,
@@ -824,7 +831,7 @@ def self_test() -> None:
     assert "PrivateKey" not in settings
     payload = {
         "format_version": 1,
-        "description": _connection_name("203.0.113.10", "amadmdeadbeef"),
+        "description": _connection_name("203.0.113.10", "antspopov_phone"),
         "hostName": "203.0.113.10",
         "userName": "amadmdeadbeef",
         "password": "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n",
@@ -834,7 +841,7 @@ def self_test() -> None:
     assert uri.startswith("vpn://")
     raw = zlib.decompress(packed[4:])
     decoded = json.loads(raw.decode("utf-8"))
-    assert decoded["description"] == "203.0.113.10 admin amadmdeadbeef"
+    assert decoded["description"] == "203.0.113.10 admin antspopov_phone"
     assert decoded["userName"] != "root"
     assert decoded["port"] == 22
     assert "password" in decoded
@@ -886,19 +893,29 @@ def self_test() -> None:
         host, _port = share_endpoint()
         assert host == "docs.bfslab.ru"
         assert host != "192.168.0.109"
-        assert _connection_name(host, "amadmdeadbeef") == "docs.bfslab.ru admin amadmdeadbeef"
+        assert _admin_label({"name": "antspopov_phone", "username": "amadmdeadbeef"}) == "antspopov_phone"
+        assert _admin_label({"name": "", "username": "amadmdeadbeef"}) == "amadmdeadbeef"
+        assert _connection_name(host, "antspopov_phone") == "docs.bfslab.ru admin antspopov_phone"
         share = build_share(
-            {"id": "a1", "name": "keep", "username": "amadmdeadbeef"},
+            {"id": "a1", "name": "antspopov_phone", "username": "amadmdeadbeef"},
             "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n",
         )
         share_uri = str(share.get("vpn_uri") or "")
         assert share_uri.startswith("vpn://")
         packed = base64.urlsafe_b64decode(share_uri[6:] + "=" * ((4 - len(share_uri[6:]) % 4) % 4))
         share_obj = json.loads(zlib.decompress(packed[4:]).decode("utf-8"))
-        assert share_obj["description"] == "docs.bfslab.ru admin amadmdeadbeef"
+        assert share_obj["description"] == "docs.bfslab.ru admin antspopov_phone"
         assert share_obj["hostName"] == "docs.bfslab.ru"
         assert share_obj["userName"] == "amadmdeadbeef"
-        assert "keep" not in share_obj["description"]
+        assert "amadmdeadbeef" not in share_obj["description"]
+        fallback = build_share(
+            {"id": "a1", "name": "", "username": "amadmdeadbeef"},
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n",
+        )
+        fallback_uri = str(fallback.get("vpn_uri") or "")
+        packed = base64.urlsafe_b64decode(fallback_uri[6:] + "=" * ((4 - len(fallback_uri[6:]) % 4) % 4))
+        fallback_obj = json.loads(zlib.decompress(packed[4:]).decode("utf-8"))
+        assert fallback_obj["description"] == "docs.bfslab.ru admin amadmdeadbeef"
         (tmp / "amnezia-admins.json").write_text(
             json.dumps(
                 {
@@ -921,16 +938,17 @@ def self_test() -> None:
         listed = list_admins()
         assert listed["host"] == "168.222.192.214"
         assert listed["admins"][0]["host"] == "168.222.192.214"
-        assert _connection_name(listed["host"], "amadmdeadbeef") == "168.222.192.214 admin amadmdeadbeef"
+        assert _connection_name(listed["host"], "antspopov_phone") == "168.222.192.214 admin antspopov_phone"
         share = build_share(
-            {"id": "a1", "name": "keep", "username": "amadmdeadbeef"},
+            {"id": "a1", "name": "antspopov_phone", "username": "amadmdeadbeef"},
             "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----\n",
         )
         share_uri = str(share.get("vpn_uri") or "")
         packed = base64.urlsafe_b64decode(share_uri[6:] + "=" * ((4 - len(share_uri[6:]) % 4) % 4))
         share_obj = json.loads(zlib.decompress(packed[4:]).decode("utf-8"))
-        assert share_obj["description"] == "168.222.192.214 admin amadmdeadbeef"
+        assert share_obj["description"] == "168.222.192.214 admin antspopov_phone"
         assert share_obj["hostName"] == "168.222.192.214"
+        assert "amadmdeadbeef" not in share_obj["description"]
     finally:
         if old_cfg is None:
             os.environ.pop("AWG_WEBUI_CFG_DIR", None)
