@@ -43,6 +43,13 @@ NFT_TABLE = "awg_mihomo"
 DEFAULT_AMNEZIA_UDP_PORT = 55424
 IFACE_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 AMNEZIA_CONTAINER_RE = re.compile(r"^amnezia-awg\d*$")
+# awg-quick sets conf.all.src_valid_mark=1. The effective value is
+# max(all, iface). With the TPROXY fwmark that makes fib_validate_source()
+# look up the client address in table 209, see RTN_LOCAL, and drop the SYN
+# as a martian before mihomo can accept it. Kernel docs keep this at 0 for
+# transparent proxying. Host tunnels still work with rp_filter loose/off.
+SYSCTL_CONF_DIR = Path("/proc/sys/net/ipv4/conf")
+TPROXY_SRC_VALID_MARK = "0"
 
 LEGACY_MARKS = ("30628", "30629", "30630", "30631")
 LEGACY_NFT = (
@@ -490,12 +497,40 @@ def render_steering_rules(
 """
 
 
+def src_valid_mark_paths(root: Path | None = None) -> list[Path]:
+    base = root if root is not None else SYSCTL_CONF_DIR
+    if not base.is_dir():
+        return []
+    return sorted(path for path in base.glob("*/src_valid_mark") if path.is_file())
+
+
+def ensure_tproxy_sysctls(root: Path | None = None) -> None:
+    """Keep reverse-path checks from using the TPROXY mark.
+
+    amn0 client TCP is SNATed to the bridge address and then marked 0x77b1.
+    src_valid_mark=1 makes that lookup use table 209, so the SYN never
+    reaches mihomo. DNS redirect and ICMP do not take this mark.
+    """
+    failed: list[str] = []
+    for path in src_valid_mark_paths(root):
+        try:
+            current = path.read_text(encoding="utf-8").strip()
+            if current != TPROXY_SRC_VALID_MARK:
+                path.write_text(TPROXY_SRC_VALID_MARK + "\n", encoding="utf-8")
+        except OSError:
+            failed.append(str(path))
+    if failed and os.geteuid() == 0:
+        raise RuntimeError("cannot set src_valid_mark=0 for TPROXY: " + ", ".join(failed))
+
+
 def install_steering(
     iface: dict,
     geo: dict,
     endpoints: list[str],
     env: dict[str, str] | None = None,
 ) -> None:
+    # Tunnels may have come up first and left src_valid_mark=1.
+    ensure_tproxy_sysctls()
     rules = render_steering_rules(iface, geo, endpoints, amnezia_reply_skips(env))
     tmp = Path(f"/tmp/awg-mihomo-{os.getpid()}.nft")
     tmp.write_text(rules, encoding="utf-8")
@@ -624,6 +659,23 @@ def self_test() -> None:
     assert 'iifname != "ens8"' in ip_rules
     assert f"tproxy ip to 127.0.0.1:{TPROXY_PORT}" in ip_rules
     assert render_amnezia_reply_skips([("amn0; drop", 55424), ("amn0", 0)]) == ""
+    # Ordinary and listed Amnezia client TCP still match the catch-all TPROXY.
+    # Returning the whole bridge would skip geo classification.
+    assert 'iifname "amn0" return' not in prerouting
+    assert 'iifname "amn0" meta l4proto' not in prerouting
+    assert catch_all in prerouting
+    tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"awg-tproxy-sysctl-{os.getpid()}"
+    try:
+        for name in ("all", "default", "lo", "amn0"):
+            iface_dir = tmp / name
+            iface_dir.mkdir(parents=True, exist_ok=True)
+            (iface_dir / "src_valid_mark").write_text("1\n", encoding="utf-8")
+        ensure_tproxy_sysctls(tmp)
+        for name in ("all", "default", "lo", "amn0"):
+            assert (tmp / name / "src_valid_mark").read_text(encoding="utf-8").strip() == TPROXY_SRC_VALID_MARK
+        assert src_valid_mark_paths(tmp / "missing") == []
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     print("self-test ok")
 
 
