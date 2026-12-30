@@ -611,7 +611,9 @@ def src_valid_mark_paths(root: Path | None = None) -> list[Path]:
 def ensure_tproxy_sysctls(root: Path | None = None) -> None:
     """Keep reverse-path checks from using the TPROXY mark.
 
-    amn0 client TCP is SNATed to the bridge address and then marked 0x77b1.
+    Amnezia client forward hits prerouting with the WG client IP (10.8.1.x) when
+    the container does not masquerade; host egress docker SNAT to EGRESS_IP runs
+    later in POSTROUTING. Then TPROXY sets mark 0x77b1.
     src_valid_mark=1 makes that lookup use table 209, so the SYN never
     reaches mihomo. DNS redirect and ICMP do not take this mark.
     """

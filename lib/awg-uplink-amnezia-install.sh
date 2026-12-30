@@ -345,8 +345,9 @@ iptables -A OUTPUT -o awg0 -j ACCEPT
 iptables -A FORWARD -i awg0 -o eth0 -s 10.8.1.0/24 -j ACCEPT
 iptables -A FORWARD -i awg0 -o eth1 -s 10.8.1.0/24 -j ACCEPT
 iptables -A FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT
-iptables -t nat -A POSTROUTING -s 10.8.1.0/24 -o eth0 -j MASQUERADE
-iptables -t nat -A POSTROUTING -s 10.8.1.0/24 -o eth1 -j MASQUERADE
+# NAT for WG clients is applied on the host (SNAT / policy routing). Masquerading
+# here would replace 10.8.1.x with the container eth address before traffic hits
+# the host forward path and break per-client /32 steering.
 tail -f /dev/null
 EOF
   docker cp "$tmp" amnezia-awg2:/opt/amnezia/start.sh >/dev/null

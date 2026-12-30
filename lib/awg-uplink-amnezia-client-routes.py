@@ -31,9 +31,16 @@ ROUTE_UI_LABELS: dict[str, str] = {
     ROUTE_GEO: "Геомаршрутизация",
 }
 
-CLIENT_RULE_PRIO_START = 72
+# Per-client ip rules must run before docker bridge «from <CIDR>» (DOCKER_SRC_PRIO_START).
+CLIENT_RULE_PRIO_FLOOR = 63
+DOCKER_SRC_PRIO_DEFAULT = 73
 EGRESS_NAT_COMMENT = "awg-amnezia-client-egress-snat"
 INGRESS_NAT_COMMENT = "awg-amnezia-client-ingress-snat"
+TUNNEL_NAT_COMMENT = "awg-amnezia-client-tunnel-snat"
+IFACE_APPLY_STATE = Path("/run/awg-webui-ifaces.state")
+DEFAULT_WG_SUBNET = "10.8.1.0/24"
+AMNEZIA_NET = "amnezia-dns-net"
+AMNEZIA_BRIDGE = "amn0"
 STATE_FILE = Path("/run/awg-amnezia-client-routing.state")
 POLICY_SNAPSHOT = Path("/run/awg-amnezia-client-routing.policy.json")
 
@@ -185,6 +192,93 @@ def normalize_client_host(address: str) -> str:
     if not _IPV4_HOST_RE.match(text):
         return ""
     return text
+
+
+def load_iface_apply_state() -> dict[str, str]:
+    """Values written by awg-webui-iface-routing-apply.sh save_state (after apply)."""
+    if not IFACE_APPLY_STATE.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for raw in IFACE_APPLY_STATE.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        out[key.strip()] = val.strip().strip("'\"")
+    return out
+
+
+def docker_src_prio_start(env: dict[str, str], iface_state: dict[str, str] | None = None) -> int:
+    iface_state = iface_state if iface_state is not None else load_iface_apply_state()
+    for src in (iface_state, env):
+        raw = str(src.get("DOCKER_SRC_PRIO_START") or "").strip()
+        if raw.isdigit():
+            return int(raw)
+    return DOCKER_SRC_PRIO_DEFAULT
+
+
+def plan_client_rule_priorities(docker_prio_start: int, count: int) -> list[int]:
+    """Descending priorities strictly below docker bridge CIDR rules."""
+    if count <= 0:
+        return []
+    base = max(docker_prio_start - 1, CLIENT_RULE_PRIO_FLOOR + 1)
+    prios: list[int] = []
+    for idx in range(count):
+        prio = base - idx
+        if prio < CLIENT_RULE_PRIO_FLOOR:
+            break
+        prios.append(prio)
+    if len(prios) < count:
+        raise ValueError("too many per-client ip rules for priority range")
+    return prios
+
+
+def first_ipv4_on_dev(dev: str) -> str:
+    proc = run(["ip", "-4", "-o", "addr", "show", "dev", dev], check=False)
+    for line in (proc.stdout or "").splitlines():
+        for part in line.split():
+            if "/" in part and _IPV4_HOST_RE.match(part.split("/")[0]):
+                return part.split("/")[0]
+    return ""
+
+
+def plan_snat_targets(
+    policy: RoutingPolicy,
+    env: dict[str, str],
+    *,
+    tunnel_src: str,
+    tunnel_iface: str,
+) -> list[tuple[str, str, str, str]]:
+    """Return (host, snat_ip, oif, kind) where kind is eg|ing|tun."""
+    oif = env.get("EGRESS_DEV", "")
+    egress_ip = env.get("EGRESS_IP", "")
+    ingress_ip = env.get("INGRESS_IP", "")
+    ingress_enabled = env.get("INGRESS_ENABLED", "0") == "1" and ingress_ip and ingress_ip != egress_ip
+    ingress_dev = env.get("INGRESS_DEV", oif)
+    out: list[tuple[str, str, str, str]] = []
+    egress_set = set(policy.egress_rule_hosts)
+    tunnel_set = set(policy.tunnel_rule_hosts)
+    for host in policy.egress_rule_hosts:
+        if egress_ip and oif:
+            out.append((host, egress_ip, oif, "eg"))
+        if ingress_enabled and ingress_dev:
+            out.append((host, ingress_ip, ingress_dev, "ing"))
+    for host in policy.tunnel_rule_hosts:
+        if host in egress_set:
+            continue
+        if tunnel_src and tunnel_iface:
+            out.append((host, tunnel_src, tunnel_iface, "tun"))
+        if ingress_enabled and ingress_dev:
+            out.append((host, ingress_ip, ingress_dev, "ing"))
+    return out
+
+
+def nat_comment_for_kind(kind: str) -> str:
+    if kind == "ing":
+        return INGRESS_NAT_COMMENT
+    if kind == "tun":
+        return TUNNEL_NAT_COMMENT
+    return EGRESS_NAT_COMMENT
 
 
 def read_env(path: Path | None = None) -> dict[str, str]:
@@ -385,7 +479,43 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
         if len(parts) < 3:
             continue
         host, snat_ip, oif = parts[0], parts[1], parts[2]
-        comment = EGRESS_NAT_COMMENT if len(parts) < 4 or parts[3] != "ing" else INGRESS_NAT_COMMENT
+        kind = parts[3] if len(parts) > 3 else "eg"
+        comment = nat_comment_for_kind(kind)
+        if kind == "ing" and len(parts) >= 2:
+            ing = parts[1]
+            while True:
+                proc = run(
+                    [
+                        "iptables",
+                        "-t",
+                        "nat",
+                        "-D",
+                        "POSTROUTING",
+                        "-m",
+                        "conntrack",
+                        "--ctorigdst",
+                        f"{ing}/32",
+                        "-s",
+                        f"{host}/32",
+                        "!",
+                        "-d",
+                        f"{host}/32",
+                        "-o",
+                        oif,
+                        "-j",
+                        "SNAT",
+                        "--to-source",
+                        snat_ip,
+                        "-m",
+                        "comment",
+                        "--comment",
+                        comment,
+                    ],
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
+            continue
         while True:
             proc = run(
                 [
@@ -414,64 +544,125 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
             )
             if proc.returncode != 0:
                 break
+    wg_route = data.get("WG_SUBNET_ROUTE", "")
+    if wg_route:
+        parts = wg_route.split(":")
+        if len(parts) == 3:
+            run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
     state_path.unlink(missing_ok=True)
 
 
-def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]:
-    if os.geteuid() != 0:
-        return True, "skip kernel (not root)"
-    teardown_saved()
-    if not policy.overrides:
-        write_policy_snapshot(policy)
-        return True, "no per-client overrides"
+def wg_subnet_from_env(env: dict[str, str]) -> str:
+    raw = str(env.get("AMNEZIA_WG_SUBNET") or DEFAULT_WG_SUBNET).strip()
+    try:
+        return str(ipaddress.ip_network(raw, strict=False))
+    except ValueError:
+        return DEFAULT_WG_SUBNET
 
-    egress_table = env.get("EGRESS_TABLE", "202")
-    tun_table = env.get("TUN_TABLE", "203")
-    oif = env.get("EGRESS_DEV", "")
-    egress_ip = env.get("EGRESS_IP", "")
-    ingress_ip = env.get("INGRESS_IP", "")
-    ingress_enabled = env.get("INGRESS_ENABLED", "0") == "1" and ingress_ip and ingress_ip != egress_ip
-    ingress_dev = env.get("INGRESS_DEV", oif)
 
-    need_egress_table = bool(policy.egress_rule_hosts)
-    need_tun_table = bool(policy.tunnel_rule_hosts)
-    if need_egress_table:
-        _table_default_egress(env, egress_table)
-    if need_tun_table:
-        if not _table_default_tunnel(env, tun_table):
-            return False, "tunnel override requested but active tunnel is not UP"
+def container_ipv4_on_network(container: str, network: str = AMNEZIA_NET) -> str:
+    if not shutil.which("docker"):
+        return ""
+    tmpl = f'{{(index .NetworkSettings.Networks "{network}").IPAddress}}'
+    proc = run(["docker", "inspect", "-f", tmpl, container], check=False)
+    if proc.returncode != 0:
+        return ""
+    return normalize_client_host((proc.stdout or "").strip())
 
-    ip_rules: list[str] = []
-    snat_rules: list[str] = []
-    prio = CLIENT_RULE_PRIO_START
-    for host in policy.egress_rule_hosts:
-        run(["ip", "rule", "del", "from", f"{host}/32", "table", egress_table], check=False)
-        run(
-            ["ip", "rule", "add", "from", f"{host}/32", "table", egress_table, "priority", str(prio)],
+
+def strip_container_wg_masquerade(container: str, wg_subnet: str) -> None:
+    """Host policy keys off WG client /32; container start.sh MASQUERADE hides that source."""
+    if not shutil.which("docker"):
+        return
+    if run(["docker", "inspect", "-f", "{{.Id}}", container], check=False).returncode != 0:
+        return
+    for label in ("-o eth0", "-o eth1"):
+        while True:
+            proc = run(
+                [
+                    "docker",
+                    "exec",
+                    container,
+                    "iptables",
+                    "-t",
+                    "nat",
+                    "-D",
+                    "POSTROUTING",
+                    "-s",
+                    wg_subnet,
+                    label,
+                    "-j",
+                    "MASQUERADE",
+                ],
+                check=False,
+            )
+            if proc.returncode != 0:
+                break
+
+
+def ensure_host_wg_subnet_route(wg_subnet: str, via_ip: str, dev: str) -> str:
+    """Route WG clients on the host so forwarded packets keep 10.8.1.x sources."""
+    if not via_ip or not dev or os.geteuid() != 0:
+        return ""
+    run(["ip", "-4", "route", "replace", wg_subnet, "via", via_ip, "dev", dev], check=False)
+    return f"{wg_subnet}:{via_ip}:{dev}"
+
+
+def ensure_wg_source_visible(containers: set[str], env: dict[str, str]) -> None:
+    wg_subnet = wg_subnet_from_env(env)
+    bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
+    for name in sorted(containers):
+        strip_container_wg_masquerade(name, wg_subnet)
+        via = container_ipv4_on_network(name)
+        if via:
+            ensure_host_wg_subnet_route(wg_subnet, via, bridge)
+
+
+def _iptables_snat_insert(host: str, snat_ip: str, oif: str, kind: str, ingress_ip: str = "") -> None:
+    comment = nat_comment_for_kind(kind)
+    if kind == "ing":
+        check = run(
+            [
+                "iptables",
+                "-t",
+                "nat",
+                "-C",
+                "POSTROUTING",
+                "-m",
+                "conntrack",
+                "--ctorigdst",
+                f"{ingress_ip}/32",
+                "-s",
+                f"{host}/32",
+                "!",
+                "-d",
+                f"{host}/32",
+                "-o",
+                oif,
+                "-j",
+                "SNAT",
+                "--to-source",
+                snat_ip,
+                "-m",
+                "comment",
+                "--comment",
+                comment,
+            ],
             check=False,
         )
-        ip_rules.append(f"{host}:{prio}:{egress_table}")
-        prio += 1
-    for host in policy.tunnel_rule_hosts:
-        run(["ip", "rule", "del", "from", f"{host}/32", "table", tun_table], check=False)
-        run(
-            ["ip", "rule", "add", "from", f"{host}/32", "table", tun_table, "priority", str(prio)],
-            check=False,
-        )
-        ip_rules.append(f"{host}:{prio}:{tun_table}")
-        prio += 1
-
-    if egress_ip and oif and shutil.which("iptables"):
-        for host in policy.egress_rule_hosts + policy.tunnel_rule_hosts:
-            spec = f"{host}:{egress_ip}:{oif}:eg"
-            snat_rules.append(spec)
-            if run(
+        if check.returncode != 0:
+            run(
                 [
                     "iptables",
                     "-t",
                     "nat",
-                    "-C",
+                    "-I",
                     "POSTROUTING",
+                    "1",
+                    "-m",
+                    "conntrack",
+                    "--ctorigdst",
+                    f"{ingress_ip}/32",
                     "-s",
                     f"{host}/32",
                     "!",
@@ -482,110 +673,146 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
                     "-j",
                     "SNAT",
                     "--to-source",
-                    egress_ip,
+                    snat_ip,
                     "-m",
                     "comment",
                     "--comment",
-                    EGRESS_NAT_COMMENT,
+                    comment,
                 ],
                 check=False,
-            ).returncode != 0:
-                run(
-                    [
-                        "iptables",
-                        "-t",
-                        "nat",
-                        "-I",
-                        "POSTROUTING",
-                        "1",
-                        "-s",
-                        f"{host}/32",
-                        "!",
-                        "-d",
-                        f"{host}/32",
-                        "-o",
-                        oif,
-                        "-j",
-                        "SNAT",
-                        "--to-source",
-                        egress_ip,
-                        "-m",
-                        "comment",
-                        "--comment",
-                        EGRESS_NAT_COMMENT,
-                    ],
-                    check=False,
-                )
-        if ingress_enabled and ingress_dev:
-            for host in policy.egress_rule_hosts + policy.tunnel_rule_hosts:
-                snat_rules.append(f"{host}:{ingress_ip}:{ingress_dev}:ing")
-                if run(
-                    [
-                        "iptables",
-                        "-t",
-                        "nat",
-                        "-C",
-                        "POSTROUTING",
-                        "-m",
-                        "conntrack",
-                        "--ctorigdst",
-                        f"{ingress_ip}/32",
-                        "-s",
-                        f"{host}/32",
-                        "!",
-                        "-d",
-                        f"{host}/32",
-                        "-o",
-                        ingress_dev,
-                        "-j",
-                        "SNAT",
-                        "--to-source",
-                        ingress_ip,
-                        "-m",
-                        "comment",
-                        "--comment",
-                        INGRESS_NAT_COMMENT,
-                    ],
-                    check=False,
-                ).returncode != 0:
-                    run(
-                        [
-                            "iptables",
-                            "-t",
-                            "nat",
-                            "-I",
-                            "POSTROUTING",
-                            "1",
-                            "-m",
-                            "conntrack",
-                            "--ctorigdst",
-                            f"{ingress_ip}/32",
-                            "-s",
-                            f"{host}/32",
-                            "!",
-                            "-d",
-                            f"{host}/32",
-                            "-o",
-                            ingress_dev,
-                            "-j",
-                            "SNAT",
-                            "--to-source",
-                            ingress_ip,
-                            "-m",
-                            "comment",
-                            "--comment",
-                            INGRESS_NAT_COMMENT,
-                        ],
-                        check=False,
-                    )
+            )
+        return
+    check = run(
+        [
+            "iptables",
+            "-t",
+            "nat",
+            "-C",
+            "POSTROUTING",
+            "-s",
+            f"{host}/32",
+            "!",
+            "-d",
+            f"{host}/32",
+            "-o",
+            oif,
+            "-j",
+            "SNAT",
+            "--to-source",
+            snat_ip,
+            "-m",
+            "comment",
+            "--comment",
+            comment,
+        ],
+        check=False,
+    )
+    if check.returncode != 0:
+        run(
+            [
+                "iptables",
+                "-t",
+                "nat",
+                "-I",
+                "POSTROUTING",
+                "1",
+                "-s",
+                f"{host}/32",
+                "!",
+                "-d",
+                f"{host}/32",
+                "-o",
+                oif,
+                "-j",
+                "SNAT",
+                "--to-source",
+                snat_ip,
+                "-m",
+                "comment",
+                "--comment",
+                comment,
+            ],
+            check=False,
+        )
+
+
+def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]:
+    if os.geteuid() != 0:
+        return True, "skip kernel (not root)"
+    teardown_saved()
+    if not policy.overrides:
+        write_policy_snapshot(policy)
+        return True, "no per-client overrides"
+
+    iface_state = load_iface_apply_state()
+    try:
+        dock_prio = docker_src_prio_start(env, iface_state)
+    except ValueError:
+        dock_prio = DOCKER_SRC_PRIO_DEFAULT
+    rule_hosts: list[tuple[str, str]] = []
+    for host in policy.egress_rule_hosts:
+        rule_hosts.append((host, env.get("EGRESS_TABLE", "202")))
+    for host in policy.tunnel_rule_hosts:
+        rule_hosts.append((host, env.get("TUN_TABLE", "203")))
+    try:
+        prios = plan_client_rule_priorities(dock_prio, len(rule_hosts))
+    except ValueError as ex:
+        return False, str(ex)
+
+    containers = {item.container for item in policy.overrides}
+    ensure_wg_source_visible(containers, env)
+
+    egress_table = env.get("EGRESS_TABLE", "202")
+    tun_table = env.get("TUN_TABLE", "203")
+    ingress_ip = env.get("INGRESS_IP", "")
+
+    if policy.egress_rule_hosts:
+        _table_default_egress(env, egress_table)
+    if policy.tunnel_rule_hosts:
+        if not _table_default_tunnel(env, tun_table):
+            return False, "tunnel override requested but active tunnel is not UP"
+
+    ip_rules: list[str] = []
+    for (host, table), prio in zip(rule_hosts, prios, strict=True):
+        run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
+        run(
+            ["ip", "rule", "add", "from", f"{host}/32", "table", table, "priority", str(prio)],
+            check=False,
+        )
+        ip_rules.append(f"{host}:{prio}:{table}")
+
+    tunnel_iface = env.get("TUNNEL_IFACE", "awg-uplink")
+    tunnel_src = first_ipv4_on_dev(tunnel_iface)
+    snat_rules: list[str] = []
+    if shutil.which("iptables"):
+        for host, snat_ip, oif, kind in plan_snat_targets(
+            policy, env, tunnel_src=tunnel_src, tunnel_iface=tunnel_iface
+        ):
+            snat_rules.append(f"{host}:{snat_ip}:{oif}:{kind}")
+            _iptables_snat_insert(host, snat_ip, oif, kind, ingress_ip=ingress_ip)
+
+    wg_route = ""
+    wg_subnet = wg_subnet_from_env(env)
+    bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
+    for name in containers:
+        via = container_ipv4_on_network(name)
+        if via:
+            wg_route = ensure_host_wg_subnet_route(wg_subnet, via, bridge)
+            break
 
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(
-        f"IP_RULES={' '.join(ip_rules)}\nSNAT_RULES={' '.join(snat_rules)}\n",
+        "IP_RULES="
+        + " ".join(ip_rules)
+        + "\nSNAT_RULES="
+        + " ".join(snat_rules)
+        + "\nWG_SUBNET_ROUTE="
+        + wg_route
+        + "\n",
         encoding="utf-8",
     )
     write_policy_snapshot(policy)
-    return True, f"applied {len(policy.overrides)} client override(s)"
+    return True, f"applied {len(policy.overrides)} client override(s) (docker from-rules prio {dock_prio})"
 
 
 def load_iface_json() -> dict:
@@ -687,6 +914,38 @@ def self_test() -> None:
     )
     assert "ip saddr 10.8.1.3" in per_host
     assert "tproxy ip to" in per_host
+
+    assert plan_client_rule_priorities(73, 3) == [72, 71, 70]
+    assert plan_client_rule_priorities(72, 1) == [71]
+    assert docker_src_prio_start({}, {"DOCKER_SRC_PRIO_START": "73"}) == 73
+    env_stub = {
+        "EGRESS_DEV": "eth0",
+        "EGRESS_IP": "203.0.113.1",
+        "INGRESS_ENABLED": "0",
+    }
+    tun_policy = build_routing_policy(
+        [ClientOverride("amnezia-awg2", "PUB", "10.8.1.9", ROUTE_TUNNEL)],
+        ROUTE_EGRESS,
+    )
+    snat = plan_snat_targets(
+        tun_policy,
+        env_stub,
+        tunnel_src="198.51.100.5",
+        tunnel_iface="awg-uplink",
+    )
+    assert ("10.8.1.9", "198.51.100.5", "awg-uplink", "tun") in snat
+    eg_policy = build_routing_policy(
+        [ClientOverride("amnezia-awg2", "PUB", "10.8.1.9", ROUTE_EGRESS)],
+        ROUTE_EGRESS,
+    )
+    snat_eg = plan_snat_targets(
+        eg_policy,
+        env_stub,
+        tunnel_src="198.51.100.5",
+        tunnel_iface="awg-uplink",
+    )
+    assert any(kind == "eg" for *_, kind in snat_eg)
+    assert all(kind != "tun" for *_, kind in snat_eg)
 
     print("self-test ok")
 
