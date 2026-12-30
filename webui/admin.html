@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20261229-45" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261229-45" />
+    <link rel="stylesheet" href="./styles.css?v=20261230-1" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20261230-1" />
   </head>
   <body>
     <div class="app">
@@ -285,6 +285,33 @@
                     возьмет на себя Egress интерфейс.
                   </div>
                 </div>
+            </div>
+          </div>
+          </div>
+
+          <div class="interface-fw-outer">
+            <div class="card interface-fw-card">
+              <div class="card-head">
+                <div class="card-title">Публичный вход и SSH</div>
+              </div>
+              <p class="help">
+                Адрес на сетевой карте может быть частным. В конфиги AmneziaVPN попадает домен Let's Encrypt,
+                иначе публичный адрес входа. Частные и CGNAT-адреса туда не пишутся.
+              </p>
+              <div class="row">
+                <div class="field">
+                  <label for="publicIngressIp">Публичный адрес входа (IPv4)</label>
+                  <input id="publicIngressIp" type="text" placeholder="например: 203.0.113.10" />
+                  <div class="help">Нужен, если на NIC лежит частный адрес, а VPN приходит на публичный NAT.</div>
+                </div>
+                <div class="field">
+                  <label for="amneziaSshHost">Хост SSH для администраторов AmneziaVPN</label>
+                  <input id="amneziaSshHost" type="text" placeholder="IP или имя, где отвечает SSH" />
+                  <div class="help">
+                    Если SSH отвечает не на домене и не на публичном входе, укажите этот хост.
+                    Пустое поле берёт то же правило, что и пользовательский Endpoint.
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -398,6 +425,7 @@
               Каждый администратор — отдельный пользователь сервера, не root.
               У него свой ключ SSH и право без пароля выполнять только <code>sudo docker</code>.
               Приложение AmneziaVPN получает полный доступ по строке <code>vpn://</code> или QR.
+              Хост берётся из настроек интерфейсов: SSH-хост администратора, иначе домен или публичный вход.
               Пароль панели для этого не используется. Создание пользователя VPN администратора не создаёт.
             </div>
             <div class="mtp-users-list" id="amneziaAdminsBody"></div>
@@ -1462,6 +1490,11 @@
               <canvas id="amneziaConfigQrCanvas" width="560" height="560"></canvas>
             </button>
           </div>
+          <div class="help" id="amneziaConfigQrMeta">QR для приложения AmneziaVPN</div>
+          <div class="panel-actions amnezia-share-qr-nav" id="amneziaConfigQrNav">
+            <button class="btn" id="amneziaConfigQrPrevBtn" type="button">Предыдущий QR</button>
+            <button class="btn" id="amneziaConfigQrNextBtn" type="button">Следующий QR</button>
+          </div>
           <div class="help amnezia-qr-error hidden" id="amneziaConfigQrError">Не удалось построить QR-код. Скопируйте конфиг или строку vpn://.</div>
           <textarea id="amneziaConfigText" rows="8" readonly></textarea>
           <div class="field">
@@ -1507,7 +1540,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20261229-45"></script>
+    <script src="./app.js?v=20261230-1"></script>
   </body>
 </html>
 

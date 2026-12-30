@@ -91,7 +91,10 @@ def _run_amnezia_admins(args: list[str], timeout: float = 40.0) -> tuple[int, di
     script = _amnezia_admins_script()
     if not Path(script).is_file():
         return 1, {"ok": False, "error": "Скрипт администраторов AmneziaVPN не установлен."}
-    rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    try:
+        rc, out, err = _run(["python3", script, *args], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, {"ok": False, "error": "Управление администраторами AmneziaVPN не ответило вовремя."}
     payload: dict = {}
     try:
         parsed = json.loads(out or "{}")
@@ -3709,6 +3712,24 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             val = str(cfg.get(key, "")).strip()
             if val and not ip_re.match(val):
                 return False, f"invalid {key}"
+        public_ingress = str(cfg.get("public_ingress_ip", "")).strip()
+        if public_ingress:
+            if not ip_re.match(public_ingress) or not _ipv4_literal_ok(public_ingress):
+                return False, "invalid public_ingress_ip"
+            if _is_gray_ipv4(public_ingress):
+                return False, "public_ingress_ip must be a public IPv4 address"
+        ssh_host = str(cfg.get("amnezia_ssh_host", "")).strip()
+        if ssh_host:
+            try:
+                addr = ipaddress.ip_address(ssh_host)
+            except ValueError:
+                if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", ssh_host):
+                    return False, "invalid amnezia_ssh_host"
+            else:
+                if addr.version == 4 and _is_gray_ipv4(ssh_host):
+                    return False, "amnezia_ssh_host must be a public address or a host name"
+                if addr.version == 6 and (addr.is_private or addr.is_loopback or addr.is_link_local):
+                    return False, "amnezia_ssh_host must be a public address or a host name"
         return True, ""
 
     def _dev_default_gateway(self, dev: str) -> str:
@@ -4521,6 +4542,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "ingress_dev": str(body.get("ingress_dev", "")).strip(),
             "ingress_ip": str(body.get("ingress_ip", "")).strip(),
             "ingress_gw": str(body.get("ingress_gw", "")).strip(),
+            "public_ingress_ip": str(
+                body["public_ingress_ip"] if "public_ingress_ip" in body else prev.get("public_ingress_ip", "")
+            ).strip(),
+            "amnezia_ssh_host": str(
+                body["amnezia_ssh_host"] if "amnezia_ssh_host" in body else prev.get("amnezia_ssh_host", "")
+            ).strip(),
             "route_mode": str(body.get("route_mode", "") or "egress").strip().lower(),
             "geo": self._normalize_geo_cfg(body.get("geo", {})),
             "firewall": self._merge_iface_firewall_save(prev, body.get("firewall")),

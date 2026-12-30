@@ -772,6 +772,12 @@ async function refreshAmneziaState() {
 }
 
 let amneziaQrText = "";
+let amneziaQrChunks = [];
+let amneziaQrChunkIndex = 0;
+
+function currentAmneziaUserQrText() {
+  return amneziaQrChunks[amneziaQrChunkIndex] || amneziaQrText;
+}
 
 function amneziaQrPixelSize(kind) {
   const vw = window.innerWidth || 1024;
@@ -823,14 +829,32 @@ async function drawAmneziaQr(canvas, text, size) {
   paintAmneziaQrCanvas(canvas, display);
 }
 
-async function renderAmneziaQr(text) {
+async function renderAmneziaQr(text, chunks) {
+  if (chunks !== undefined) {
+    amneziaQrChunks = Array.isArray(chunks) ? chunks.map((item) => String(item || "")).filter(Boolean) : [];
+    amneziaQrChunkIndex = 0;
+  }
   amneziaQrText = String(text || "");
+  const shown = currentAmneziaUserQrText();
   const canvas = $("amneziaConfigQrCanvas");
   const err = $("amneziaConfigQrError");
   const expandBtn = $("amneziaConfigQrExpandBtn");
   const qrBtn = $("amneziaConfigQrBtn");
+  const meta = $("amneziaConfigQrMeta");
+  const prevBtn = $("amneziaConfigQrPrevBtn");
+  const nextBtn = $("amneziaConfigQrNextBtn");
+  const nav = $("amneziaConfigQrNav");
   err.classList.add("hidden");
-  if (!amneziaQrText) {
+  const total = amneziaQrChunks.length;
+  if (prevBtn) prevBtn.disabled = amneziaQrChunkIndex <= 0;
+  if (nextBtn) nextBtn.disabled = amneziaQrChunkIndex >= total - 1;
+  if (nav) nav.classList.toggle("hidden", total <= 1);
+  if (meta) {
+    meta.textContent = total > 1
+      ? `QR ${amneziaQrChunkIndex + 1} из ${total}. В приложении AmneziaVPN отсканируйте все коды по очереди.`
+      : "QR для приложения AmneziaVPN";
+  }
+  if (!shown) {
     const ctx = canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
     expandBtn.disabled = true;
@@ -838,11 +862,11 @@ async function renderAmneziaQr(text) {
     return;
   }
   try {
-    await drawAmneziaQr(canvas, amneziaQrText, amneziaQrPixelSize("modal"));
+    await drawAmneziaQr(canvas, shown, amneziaQrPixelSize("modal"));
     expandBtn.disabled = false;
     qrBtn.disabled = false;
     const scanOpen = !$("amneziaQrScanOverlay").classList.contains("hidden");
-    if (scanOpen) await drawAmneziaQr($("amneziaConfigQrScanCanvas"), amneziaQrText, amneziaQrPixelSize("scan"));
+    if (scanOpen) await drawAmneziaQr($("amneziaConfigQrScanCanvas"), shown, amneziaQrPixelSize("scan"));
   } catch {
     const ctx = canvas.getContext("2d");
     if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -859,12 +883,13 @@ function closeAmneziaQrScan() {
 }
 
 async function openAmneziaQrScan() {
-  if (!amneziaQrText) return;
+  const shown = currentAmneziaUserQrText();
+  if (!shown) return;
   const overlay = $("amneziaQrScanOverlay");
   overlay.classList.remove("hidden");
   overlay.setAttribute("aria-hidden", "false");
   try {
-    await drawAmneziaQr($("amneziaConfigQrScanCanvas"), amneziaQrText, amneziaQrPixelSize("scan"));
+    await drawAmneziaQr($("amneziaConfigQrScanCanvas"), shown, amneziaQrPixelSize("scan"));
   } catch {
     closeAmneziaQrScan();
     $("amneziaConfigQrError").classList.remove("hidden");
@@ -874,6 +899,8 @@ async function openAmneziaQrScan() {
 function clearAmneziaConfigModal() {
   closeAmneziaQrScan();
   amneziaQrText = "";
+  amneziaQrChunks = [];
+  amneziaQrChunkIndex = 0;
   $("amneziaConfigText").value = "";
   $("amneziaVpnUri").value = "";
   const canvas = $("amneziaConfigQrCanvas");
@@ -942,13 +969,12 @@ function renderAmneziaAdmins(payload) {
   $("amneziaAdminsMeta").textContent = `${active.length} администраторов`;
   const list = $("amneziaAdminsBody");
   list.innerHTML = "";
-  if (!admins.length) {
+  if (!active.length) {
     list.innerHTML = `<div class="help">Администраторов AmneziaVPN пока нет.</div>`;
   }
-  for (const admin of admins) {
+  for (const admin of active) {
     const row = document.createElement("div");
     row.className = "amnezia-user-item";
-    const state = admin.disabled ? "отозван" : "активен";
     const host = admin.host ? `${admin.host}:${admin.port || 22}` : "—";
     row.innerHTML = `
       <div class="mtp-user-main">
@@ -956,10 +982,10 @@ function renderAmneziaAdmins(payload) {
         <div class="mtp-user-meta">${escapeHtml(admin.username || "")}</div>
       </div>
       <div>${escapeHtml(host)}</div>
-      <div class="mtp-user-meta">${escapeHtml(state)}</div>
+      <div class="mtp-user-meta">активен</div>
       <div class="mtp-user-actions">
-        <button class="mini-btn user-action" data-amn-admin-share="${escapeHtml(admin.id || "")}" type="button" ${admin.disabled ? "disabled" : ""}>Показать доступ</button>
-        <button class="mini-btn mini-btn--danger user-action" data-amn-admin-revoke="${escapeHtml(admin.id || "")}" type="button" ${admin.disabled ? "disabled" : ""}>Отозвать</button>
+        <button class="mini-btn user-action" data-amn-admin-share="${escapeHtml(admin.id || "")}" type="button">Показать доступ</button>
+        <button class="mini-btn mini-btn--danger user-action" data-amn-admin-revoke="${escapeHtml(admin.id || "")}" type="button">Отозвать</button>
       </div>
     `;
     list.appendChild(row);
@@ -1017,12 +1043,16 @@ function initAmneziaAdmins() {
       confirmLabel: "Отозвать",
     });
     if (!ok) return;
+    revokeBtn.disabled = true;
     try {
-      await postJson("/api/amnezia/admins/revoke", { id });
-      await refreshAmneziaAdmins();
+      await withBusyOverlay("Отзываем администратора…", async () => {
+        await postJson("/api/amnezia/admins/revoke", { id });
+      });
       toast("Администратор отозван", "ok", 1800);
     } catch (e) {
       toast(String(e.message || e), "error", 2800);
+    } finally {
+      await refreshAmneziaAdmins();
     }
   });
   const closeShare = () => {
@@ -1105,7 +1135,7 @@ function initAmneziaPanel() {
       $("amneziaConfigText").value = created.config_text || "";
       $("amneziaVpnUri").value = created.vpn_uri || "";
       openModal("amneziaConfigModalOverlay");
-      await renderAmneziaQr(created.vpn_uri || created.config_text || "");
+      await renderAmneziaQr(created.vpn_uri || created.config_text || "", created.qr_chunks || []);
       await refreshAmneziaState();
     } catch (e) {
       const message = String(e.message || e);
@@ -1166,6 +1196,16 @@ function initAmneziaPanel() {
   $("amneziaConfigQrExpandBtn").addEventListener("click", () => {
     openAmneziaQrScan().catch(() => {});
   });
+  $("amneziaConfigQrPrevBtn").addEventListener("click", () => {
+    if (amneziaQrChunkIndex <= 0) return;
+    amneziaQrChunkIndex -= 1;
+    renderAmneziaQr(amneziaQrText).catch(() => {});
+  });
+  $("amneziaConfigQrNextBtn").addEventListener("click", () => {
+    if (amneziaQrChunkIndex >= amneziaQrChunks.length - 1) return;
+    amneziaQrChunkIndex += 1;
+    renderAmneziaQr(amneziaQrText).catch(() => {});
+  });
   $("amneziaQrScanCloseBtn").addEventListener("click", closeAmneziaQrScan);
   $("amneziaQrScanDoneBtn").addEventListener("click", closeAmneziaQrScan);
   $("amneziaQrScanOverlay").addEventListener("click", (ev) => {
@@ -1178,7 +1218,7 @@ function initAmneziaPanel() {
     closeAmneziaQrScan();
   });
   window.addEventListener("resize", () => {
-    if (!amneziaQrText) return;
+    if (!currentAmneziaUserQrText()) return;
     if ($("amneziaConfigModalOverlay").classList.contains("hidden")) return;
     renderAmneziaQr(amneziaQrText).catch(() => {});
   });
@@ -3528,6 +3568,8 @@ async function initNetworkForm(state) {
     }
     if (cfg.ingress_ip) $("ingressIp").value = cfg.ingress_ip;
     if (typeof cfg.ingress_gw === "string") $("ingressGw").value = cfg.ingress_gw;
+    if ($("publicIngressIp")) $("publicIngressIp").value = String(cfg.public_ingress_ip || "");
+    if ($("amneziaSshHost")) $("amneziaSshHost").value = String(cfg.amnezia_ssh_host || "");
     if (!$("ingressGw").value.trim()) {
       autoFillGateway($("ingressGw"), $("ingressIp").value, ipv4MetaForDevice(ifaces, $("ingressDev").value, $("ingressIp").value));
     }
@@ -3630,6 +3672,8 @@ function initInterfaceSave() {
       ingress_dev: $("ingressDev").value,
       ingress_ip: $("ingressIp").value,
       ingress_gw: $("ingressGw").value.trim(),
+      public_ingress_ip: $("publicIngressIp") ? $("publicIngressIp").value.trim() : "",
+      amnezia_ssh_host: $("amneziaSshHost") ? $("amneziaSshHost").value.trim() : "",
       route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
       geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
       firewall: {
@@ -4071,6 +4115,8 @@ function initRoutingPanel(state) {
         ingress_dev: $("ingressDev").value,
         ingress_ip: $("ingressIp").value,
         ingress_gw: $("ingressGw").value.trim(),
+        public_ingress_ip: $("publicIngressIp") ? $("publicIngressIp").value.trim() : "",
+        amnezia_ssh_host: $("amneziaSshHost") ? $("amneziaSshHost").value.trim() : "",
         route_mode: "georouting",
         geo: state.geo || {},
         apply_geo_ip_refresh: true,

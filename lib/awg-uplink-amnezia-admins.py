@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ QR_CHUNK = 850
 FORMAT_VERSION = 1
 AMNEZIA_DNS_IP = "172.29.172.254"
 SUDOERS_MARK = "Managed by awg-uplink Amnezia admins"
+LOCK_WAIT_SEC = 25.0
 
 
 class AdminError(Exception):
@@ -86,8 +88,16 @@ def admins_lock():
     path = lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     fh = open(path, "a+", encoding="utf-8")
+    deadline = time.time() + LOCK_WAIT_SEC
     try:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.time() >= deadline:
+                    raise AdminError("Управление администраторами AmneziaVPN занято. Повторите попытку.", 503)
+                time.sleep(0.1)
         yield
     finally:
         try:
@@ -157,8 +167,15 @@ def public_row(row: dict) -> dict:
 
 def list_admins() -> dict:
     data = load_registry()
-    rows = [public_row(row) for row in data["admins"]]
     host, port = share_endpoint()
+    rows = []
+    for row in data["admins"]:
+        if row.get("disabled"):
+            continue
+        item = public_row(row)
+        item["host"] = host
+        item["port"] = port
+        rows.append(item)
     return {"ok": True, "admins": rows, "host": host, "port": port}
 
 
@@ -467,29 +484,41 @@ def _valid_host(value: str) -> bool:
 
 def share_endpoint() -> tuple[str, int]:
     host = ""
-    path = cfg_dir() / "interfaces.json"
-    try:
-        obj = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        obj = {}
-    if isinstance(obj, dict):
-        egress = str(obj.get("egress_ip") or "").strip()
-        ingress = str(obj.get("ingress_ip") or "").strip()
-        # Management SSH on this gateway is reached on the egress address.
-        # VPN clients use the ingress address; that is a different endpoint.
-        if _valid_host(egress):
-            host = egress
-        elif _valid_host(ingress):
-            host = ingress
+    mod = _clients_module()
+    if mod is not None and hasattr(mod, "admin_ssh_host"):
+        host = str(mod.admin_ssh_host() or "").strip()
     if not host:
-        probe = run(["hostname", "-I"], timeout=4.0)
-        for item in (probe.stdout or "").split():
-            if _valid_host(item) and not item.startswith("127."):
-                host = item
-                break
-    if not host:
-        host = "127.0.0.1"
+        path = cfg_dir() / "interfaces.json"
+        try:
+            obj = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            obj = {}
+        if isinstance(obj, dict):
+            explicit = str(obj.get("amnezia_ssh_host") or "").strip()
+            public_ingress = str(obj.get("public_ingress_ip") or "").strip()
+            if explicit and _valid_host(explicit) and not _private_or_cgnat(explicit):
+                host = explicit
+            elif public_ingress and _valid_host(public_ingress) and not _private_or_cgnat(public_ingress):
+                host = public_ingress
     return host, ssh_port()
+
+
+def _private_or_cgnat(value: str) -> bool:
+    text = str(value or "").strip()
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if addr.version == 4:
+        return bool(
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_unspecified
+            or addr in ipaddress.IPv4Network("100.64.0.0/10")
+        )
+    return bool(addr.is_private or addr.is_loopback or addr.is_link_local)
 
 
 def _clients_module():
@@ -640,6 +669,8 @@ def qr_chunk_payloads(packed: bytes) -> list[str]:
 
 def build_share(row: dict, private_text: str) -> dict:
     host, port = share_endpoint()
+    if not host:
+        raise AdminError("Нет публичного хоста SSH для администратора AmneziaVPN.", 400)
     if port <= 0:
         raise AdminError("Не удалось определить порт SSH.", 500)
     username = str(row.get("username") or "")
@@ -685,6 +716,9 @@ def load_private_key(admin_id: str) -> str:
 def create_admin(name: str) -> dict:
     require_root()
     display = sanitize_name(name)
+    host, _port = share_endpoint()
+    if not host:
+        raise AdminError("Нет публичного хоста SSH для администратора AmneziaVPN.", 400)
     data = load_registry()
     existing = {str(row.get("username") or "") for row in data["admins"]}
     admin_id = secrets.token_hex(8)
@@ -816,10 +850,62 @@ def self_test() -> None:
     assert "NOPASSWD:" in text
     assert "docker" in text
     assert "ALL=(root) NOPASSWD: ALL" not in text
+    assert not _private_or_cgnat("docs.bfslab.ru")
+    assert _private_or_cgnat("192.168.0.109")
+    assert _private_or_cgnat("100.64.0.1")
+    assert not _private_or_cgnat("95.163.227.33")
     clients = Path(__file__).resolve().parent / "awg-uplink-amnezia-clients.py"
     source = clients.read_text(encoding="utf-8")
     assert "amnezia-admins" not in source
     assert "useradd" not in source
+    tmp = Path(tempfile.mkdtemp(prefix="awg-amn-admin-"))
+    old_cfg = os.environ.get("AWG_WEBUI_CFG_DIR")
+    old_reg = os.environ.get("AWG_AMNEZIA_ADMINS_FILE")
+    os.environ["AWG_WEBUI_CFG_DIR"] = str(tmp)
+    os.environ["AWG_AMNEZIA_ADMINS_FILE"] = str(tmp / "amnezia-admins.json")
+    try:
+        (tmp / "interfaces.json").write_text(
+            json.dumps(
+                {
+                    "egress_ip": "192.168.0.109",
+                    "ingress_ip": "192.168.0.84",
+                    "public_ingress_ip": "168.222.192.214",
+                    "amnezia_ssh_host": "95.163.227.33",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (tmp / "webui.env").write_text(
+            "AWG_UI_DOMAIN=docs.bfslab.ru\nAWG_UI_TLS_MODE=letsencrypt\n",
+            encoding="utf-8",
+        )
+        host, _port = share_endpoint()
+        assert host == "95.163.227.33"
+        (tmp / "amnezia-admins.json").write_text(
+            json.dumps(
+                {
+                    "admins": [
+                        {"id": "a1", "name": "keep", "username": "amadmdeadbeef", "disabled": False},
+                        {"id": "a2", "name": "gone", "username": "amadmfeedface", "disabled": True},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        listed = list_admins()
+        assert [row["id"] for row in listed["admins"]] == ["a1"]
+        assert listed["host"] == "95.163.227.33"
+        assert listed["admins"][0]["host"] == "95.163.227.33"
+    finally:
+        if old_cfg is None:
+            os.environ.pop("AWG_WEBUI_CFG_DIR", None)
+        else:
+            os.environ["AWG_WEBUI_CFG_DIR"] = old_cfg
+        if old_reg is None:
+            os.environ.pop("AWG_AMNEZIA_ADMINS_FILE", None)
+        else:
+            os.environ["AWG_AMNEZIA_ADMINS_FILE"] = old_reg
+        shutil.rmtree(tmp, ignore_errors=True)
     print("self-test ok")
 
 

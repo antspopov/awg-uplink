@@ -161,7 +161,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 | `/opt/awg-uplink/webui/` | Статика и `server.py` |
 | `/etc/awg-uplink-webui/webui.env` | Параметры сервера UI: хост, порт, `AWG_WEBUI_BASE_PATH`, домен и режим TLS для MTProto/Web, `AWG_UI_MASK_PORT` и др. При первом запуске `AWG_UI_USER` / `AWG_UI_PASS` переносятся в хешированное хранилище, после чего `AWG_UI_PASS` из файла убирается. |
 | `/etc/awg-uplink-webui/admins.json` | Администраторы панели: логин, scrypt-хеш пароля и HA1 для digest-входа. Права `0600`. |
-| `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress, режим маршрутизации |
+| `/etc/awg-uplink-webui/interfaces.json` | Сохранённые egress/ingress, режим маршрутизации, публичный адрес входа и хост SSH для администраторов AmneziaVPN |
 | `/etc/awg-uplink-webui/tunnels.json` | Два туннеля (вкл/выкл), failover, список ping-целей |
 | `/etc/awg-uplink-webui/georouting.json` | Режимы georouting, списки, целевой интерфейс |
 | `/etc/awg-uplink-webui/dns.json` | DNS upstream, dnscrypt, брандмауэр по портам, опции AmneziaDNS |
@@ -185,6 +185,7 @@ sudo ./scripts/remove-legacy-minimal-awg-uplink.sh
 
 - **Egress** — основной выход в интернет: интерфейс, IPv4-адрес, шлюз, разрешённые **входящие TCP** на этом интерфейсе (например SSH). Шлюз может быть вне подсети адреса: для `/32` и `/31` панель сохраняет такой шлюз и ставит маршрут `via` с `onlink`.
 - **Ingress** — отдельный вход, если есть второй публичный IP/интерфейс; иначе роль ingress может совпасть с egress (подсказки в форме).
+- **Публичный вход и SSH** — публичный IPv4, куда приходит VPN, если на карте частный адрес, и хост SSH для конфигов администраторов AmneziaVPN, если SSH отвечает не на домене и не на этом входе. В клиентские конфиги не пишутся RFC1918 и CGNAT.
 - **Файрвол панели** — переключатель «включить» (по умолчанию включён): правила применяются **после первого сохранения** настроек интерфейсов (нужен `EGRESS_DEV`). При установленном **ufw** скрипт выполняет **`ufw --force enable`** и добавляет только правила с меткой **`awg-web-ui-fw`**. Порты **80**, **443** и masking Web UI (**5000** по умолчанию, `AWG_UI_MASK_PORT`) **всегда открыты** на **ingress** (если он отделён от egress) или на **egress**, если ingress совпадает с egress — их нельзя убрать в форме. Дополнительные TCP-порты (например SSH) задаются вручную. Входящий трафик режется на **egress**, **ingress** (если split) и **awg-uplink**; на docker/amn/veth — **`allow in`**, чтобы не ломать DNS. При выключенном переключателе — снятие помеченных правил, **`ufw --force disable`**. Без **ufw** — те же ограничения через **nft** (`awg_webui_fw`). **Georouting и DNS-transport-lock** — отдельные nft-таблицы.
 - Кнопка **«Сохранить»** — записывает конфигурацию и запускает применение маршрутизации на стороне сервера.
 - **Edit netplan** — просмотр/редактирование netplan (для опытных пользователей). Сохранение и `netplan apply` сбрасывают правила policy routing; bootstrap ставит hook `networkd-dispatcher`, который снова применяет маршрутизацию ingress.
