@@ -483,8 +483,16 @@ amneziawg_stop_tunnels_for_kmod() {
   done
 }
 
+# grep -q закрывает pipe после первого совпадения. При pipefail lsmod тогда
+# получает SIGPIPE, и проверка «модуль загружен» ложно выходит ложной:
+# туннели уже остановлены, а rmmod не вызывается.
+amneziawg_kmod_loaded() {
+  [[ -d /sys/module/amneziawg ]] && return 0
+  grep -q '^amneziawg[[:space:]]' /proc/modules 2>/dev/null
+}
+
 amneziawg_unload_kmod() {
-  if lsmod 2>/dev/null | grep -q '^amneziawg[[:space:]]'; then
+  if amneziawg_kmod_loaded; then
     log "выгружаю модуль amneziawg"
     rmmod amneziawg 2>/dev/null || modprobe -r amneziawg 2>/dev/null || \
       log "warning: не удалось выгрузить amneziawg (интерфейс может быть занят)"
@@ -502,7 +510,7 @@ amneziawg_load_kmod() {
 amneziawg_reload_kmod() {
   log "перезагрузка модуля ядра amneziawg"
   amneziawg_stop_tunnels_for_kmod
-  if lsmod 2>/dev/null | grep -q '^amneziawg[[:space:]]'; then
+  if amneziawg_kmod_loaded; then
     if ! rmmod amneziawg 2>/dev/null; then
       log "warning: rmmod amneziawg не удался (модуль занят) — пробую modprobe -r"
       modprobe -r amneziawg 2>/dev/null || log "warning: не удалось выгрузить amneziawg"
