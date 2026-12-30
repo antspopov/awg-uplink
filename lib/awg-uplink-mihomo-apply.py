@@ -347,13 +347,19 @@ def install_steering(iface: dict, geo: dict, endpoints: list[str]) -> None:
     if ingress and ingress != str(iface.get("egress_dev") or "").strip():
         skip_iif.append(f'iifname != "{nft_escape(ingress)}"')
     endpoint_guard = " ".join(f"ip daddr != {ip}" for ip in endpoints)
-    dns_redirect = ""
+    # redirect is valid only in a nat chain. Putting it in the filter
+    # prerouting chain makes nft reject the whole table ("Operation not
+    # supported"), so domain mode left every flow on the kernel default.
+    dns_chain = ""
     if geo.get("domainMode"):
-        dns_redirect = (
+        dns_chain = (
+            "  chain dns_redirect {\n"
+            "    type nat hook prerouting priority dstnat; policy accept;\n"
             "    "
             + " ".join(skip_iif)
             + " meta l4proto { tcp, udp } th dport 53 "
             + f"counter redirect to :{DNS_PORT}\n"
+            "  }\n"
         )
     rules = f"""table ip {NFT_TABLE} {{
   chain prerouting {{
@@ -362,10 +368,10 @@ def install_steering(iface: dict, geo: dict, endpoints: list[str]) -> None:
     meta mark 0x7784 return
     meta mark 0x7785 return
     meta mark 200 return
-{dns_redirect}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
+    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
     {" ".join(skip_iif)} fib daddr type != local meta l4proto {{ tcp, udp }} th dport != 53 {endpoint_guard} counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}
   }}
-  chain output {{
+{dns_chain}  chain output {{
     type route hook output priority mangle; policy accept;
     meta mark {MARK_OUT_HEX} return
     meta mark 200 return
