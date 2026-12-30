@@ -1681,12 +1681,12 @@ def _patch_mtproto_web_vhost_text(
     text = original
     if "awg-uplink-panel-front" not in text:
         text = _mtproto_web_front_maps(relay_port, ws_path, panel_port) + text
-    text, n = re.subn(
+    text, _ = re.subn(
         r"proxy_pass\s+http://127\.0\.0\.1:\d+\s*;",
         "proxy_pass $awg_upstream;",
         text,
     )
-    if n < 1 or "proxy_pass $awg_upstream;" not in text:
+    if "proxy_pass $awg_upstream;" not in text:
         raise RuntimeError("не удалось направить обычные заходы домена на обложку")
     if "client_max_body_size" not in text:
         text = text.replace(
@@ -7187,6 +7187,25 @@ def self_test() -> None:
             assert "proxy_pass http://127.0.0.1:8081;" not in upstream_patched
             assert "map $http_upgrade $mtproto_web_upgrade" in upstream_patched
             assert upstream_patched.startswith("# awg-uplink-panel-front\n")
+            repatched = _patch_mtproto_web_vhost_text(
+                upstream_patched, relay_port="8081", ws_path="/api/v1/socket", panel_port="8080"
+            )
+            assert repatched == upstream_patched or "proxy_pass $awg_upstream;" in repatched
+            bad_vhost = (
+                "server {\n"
+                "    location / {\n"
+                "        proxy_pass http://10.0.0.1:8081;\n"
+                "    }\n"
+                "}\n"
+            )
+            failed = False
+            try:
+                _patch_mtproto_web_vhost_text(
+                    bad_vhost, relay_port="8081", ws_path="/api/v1/socket", panel_port="8080"
+                )
+            except RuntimeError as ex:
+                failed = "не удалось направить обычные заходы домена на обложку" in str(ex)
+            assert failed
             masking = (
                 "server {\n"
                 "    listen 127.0.0.1:8443 ssl default_server;\n"
