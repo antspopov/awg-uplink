@@ -1488,6 +1488,194 @@ def _build_mtproto_proxy_links(
     return f"tg://proxy?{q}", f"https://t.me/proxy?{q}"
 
 
+def _mtproto_web_host(raw: str) -> str:
+    """Имя, которое Telegram примет в tg://webproxy. IP и одно слово — нет."""
+    host = str(raw or "").strip().strip(".").lower()
+    if not host or _ipv4_literal_ok(host) or ":" in host or "." not in host:
+        return ""
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+",
+        host,
+    ):
+        return ""
+    return host
+
+
+def _build_mtproto_web_links(host: str, user_secret: str) -> tuple[str, str]:
+    """Как mtbuddy links: secret с префиксом dd, порт 443 в ссылку не входит."""
+    secret = str(user_secret or "").strip().strip('"').lower()
+    host = _mtproto_web_host(host)
+    if not host or not re.fullmatch(r"[0-9a-f]{32}", secret):
+        return "", ""
+    q = f"server={quote(host, safe='')}&secret=dd{secret}"
+    return f"tg://webproxy?{q}", f"https://t.me/webproxy?{q}"
+
+
+def _mtproto_web_section(cfg_text: str) -> dict:
+    parsed = _parse_simple_toml(cfg_text) if str(cfg_text or "").strip() else {}
+    web = parsed.get("web")
+    return web if isinstance(web, dict) else {}
+
+
+def _mtproto_web_is_on(cfg_text: str) -> bool:
+    return bool(_mtproto_web_section(cfg_text).get("enabled"))
+
+
+def _mtproto_letsencrypt_pair(domain: str) -> tuple[str, str]:
+    raw = str(domain or "").strip().strip(".")
+    host = _mtproto_web_host(raw)
+    names: list[str] = []
+    for item in (raw, host):
+        if item and item not in names:
+            names.append(item)
+    live = _le_live_dir()
+    for name in names:
+        cert = live / name / "fullchain.pem"
+        key = live / name / "privkey.pem"
+        if cert.is_file() and key.is_file():
+            return str(cert), str(key)
+    return "", ""
+
+
+def _mtproto_web_panel_domain() -> str:
+    domain = _access_domain_value()
+    if domain:
+        return domain
+    return _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
+
+
+def _mtproto_web_availability() -> tuple[bool, str, str]:
+    """(можно включить, причина отказа, домен панели)."""
+    raw_domain = _mtproto_web_panel_domain()
+    host = _mtproto_web_host(raw_domain)
+    if _webui_tls_self_signed():
+        return (
+            False,
+            "Нужен сертификат Let's Encrypt: WebView Telegram не принимает самоподписанный сертификат.",
+            host,
+        )
+    if not host:
+        return False, "WEB-прокси требует доменное имя с точкой. IP-адрес клиент отвергает.", ""
+    cert, key = _mtproto_letsencrypt_pair(raw_domain)
+    if not cert or not key:
+        return False, "Сертификат Let's Encrypt для домена панели не найден.", host
+    return True, "", host
+
+
+def _upsert_toml_section_values(cfg_text: str, section_name: str, values: dict[str, str]) -> str:
+    """Подставить уже отформатированные значения в секцию TOML, остальные строки сохранить."""
+    text = cfg_text or ""
+    header = f"[{section_name}]"
+    if header not in text:
+        text = text.rstrip() + ("\n" if text.strip() else "") + f"\n{header}\n"
+    start = text.index(header)
+    rest = text[start:]
+    m = re.search(r"\n\[[^\n]+\]", rest[1:])
+    end = start + (m.start() + 1 if m else len(rest))
+    section = text[start:end]
+
+    def replace_or_add(section_text: str, key: str, value: str) -> str:
+        pattern = re.compile(rf"(?m)^(\s*{re.escape(key)}\s*=\s*).*$")
+        if pattern.search(section_text):
+            return pattern.sub(lambda match: match.group(1) + value, section_text)
+        if not section_text.endswith("\n"):
+            section_text += "\n"
+        return section_text + f"{key} = {value}\n"
+
+    for key, value in values.items():
+        section = replace_or_add(section, key, value)
+    return text[:start] + section + text[end:]
+
+
+def _webui_panel_port() -> str:
+    return str(os.environ.get("AWG_WEBUI_PORT", "") or "8080").strip() or "8080"
+
+
+def _mtproto_web_front_maps(relay_port: str, ws_path: str, panel_port: str) -> str:
+    panel = f"127.0.0.1:{panel_port}"
+    relay = f"127.0.0.1:{relay_port}"
+    return (
+        "# awg-uplink-panel-front\n"
+        "map $arg_bridge $awg_web_is_bridge {\n"
+        '    ""      0;\n'
+        "    default 1;\n"
+        "}\n"
+        "map $arg_b $awg_web_is_b {\n"
+        '    ""      0;\n'
+        "    default 1;\n"
+        "}\n"
+        "map $uri $awg_web_is_ws {\n"
+        "    default 0;\n"
+        f"    {ws_path} 1;\n"
+        "}\n"
+        'map "$awg_web_is_bridge$awg_web_is_b$awg_web_is_ws" $awg_upstream {\n'
+        f"    default http://{panel};\n"
+        f"    ~1      http://{relay};\n"
+        "}\n\n"
+    )
+
+
+def _patch_mtproto_web_vhost_text(
+    original: str, *, relay_port: str, ws_path: str, panel_port: str
+) -> str:
+    """Обычный заход на WEB-домен идёт на панель. Мост Telegram остаётся у релея."""
+    text = original
+    if "awg-uplink-panel-front" not in text:
+        text = _mtproto_web_front_maps(relay_port, ws_path, panel_port) + text
+    text, n = re.subn(
+        r"proxy_pass\s+http://127\.0\.0\.1:\d+\s*;",
+        "proxy_pass $awg_upstream;",
+        text,
+    )
+    if n < 1 or "proxy_pass $awg_upstream;" not in text:
+        raise RuntimeError("не удалось направить обычные заходы домена на обложку")
+    if "client_max_body_size" not in text:
+        text = text.replace(
+            "ssl_session_cache shared:MTPROTOWEB:2m;",
+            "ssl_session_cache shared:MTPROTOWEB:2m;\n    client_max_body_size 0;",
+            1,
+        )
+    return text
+
+
+def _patch_mtproto_masking_vhost_text(original: str, *, panel_port: str, domain: str) -> str:
+    """Пробы без имени WEB-домена тоже видят обложку сайта, а не отдельную страницу mtbuddy."""
+    text = original
+    if domain:
+        text = re.sub(
+            rf"(?m)^(\s*)server_name\s+{re.escape(domain)}\s*;",
+            r"\1server_name _;",
+            text,
+            count=1,
+        )
+    if "awg-uplink-cover-front" in text and f"proxy_pass http://127.0.0.1:{panel_port};" in text:
+        return text
+    panel = f"127.0.0.1:{panel_port}"
+    replacement = (
+        "location / {\n"
+        "        # awg-uplink-cover-front\n"
+        f"        proxy_pass http://{panel};\n"
+        "        proxy_http_version 1.1;\n"
+        "        proxy_set_header Host $host;\n"
+        "        proxy_set_header X-Real-IP $remote_addr;\n"
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
+        "        proxy_set_header X-Forwarded-Proto https;\n"
+        "        proxy_set_header Upgrade $http_upgrade;\n"
+        "        proxy_set_header Connection \"upgrade\";\n"
+        "    }"
+    )
+    text, n = re.subn(
+        r"location\s+/\s*\{.*?\n\s*\}",
+        replacement,
+        text,
+        count=1,
+        flags=re.S,
+    )
+    if n != 1:
+        raise RuntimeError("не удалось направить сайт маскировки на обложку")
+    return text
+
+
 def _read_webui_env_value(key: str, default: str = "") -> str:
     env_path = Path(os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui")) / "webui.env"
     if not env_path.is_file():
@@ -1883,6 +2071,88 @@ def _upsert_mtproto_censorship_cfg(cfg_text: str, domain: str, mask_port: int) -
     if dom:
         section = replace_or_add(section, "tls_domain", f'"{dom}"')
     return text[:start] + section + text[end:]
+
+
+_MTPROTO_WEB_LOCK = threading.RLock()
+_MTPROTO_WEB_MASK_PORT = 8443
+_MTPROTO_WEB_MIN_VERSION = "1.11.0"
+_MTPROTO_WEB_STATUS_LOCK = threading.Lock()
+_MTPROTO_WEB_STATUS: dict = {
+    "running": False,
+    "target_enabled": False,
+    "phase": "",
+    "message": "",
+    "ok": None,
+    "error": "",
+}
+
+
+def _mtproto_web_status_update(**kwargs) -> None:
+    with _MTPROTO_WEB_STATUS_LOCK:
+        _MTPROTO_WEB_STATUS.update(kwargs)
+
+
+def _mtproto_web_status_snapshot() -> dict:
+    with _MTPROTO_WEB_STATUS_LOCK:
+        return dict(_MTPROTO_WEB_STATUS)
+
+
+def _mtproto_web_status_fail(message: str) -> None:
+    text = (message or "не удалось переключить WEB-прокси").strip()
+    short = text.splitlines()[0][:180]
+    _mtproto_web_status_update(
+        running=False,
+        phase="failed",
+        message=short,
+        ok=False,
+        error=text,
+    )
+
+
+def _patch_mtproto_web_vhost_for_panel(cfg_text: str = "") -> None:
+    """Обычный заход на домен открывает обложку. Мост Telegram и его сокет идут на релей."""
+    path = Path("/etc/nginx/sites-available/mtproto-web")
+    if not path.is_file():
+        raise RuntimeError("vhost WEB-прокси не найден")
+    original = path.read_text(encoding="utf-8")
+    web = _mtproto_web_section(cfg_text) if cfg_text else {}
+    relay_port = str(web.get("port") or "8081").strip() or "8081"
+    ws_path = str(web.get("ws_path") or "/api/v1/socket").strip() or "/api/v1/socket"
+    if not ws_path.startswith("/"):
+        ws_path = "/" + ws_path
+    panel_port = _webui_panel_port()
+    text = _patch_mtproto_web_vhost_text(
+        original, relay_port=relay_port, ws_path=ws_path, panel_port=panel_port
+    )
+    domain = _mtproto_web_host(str(web.get("domain") or "")) or _mtproto_web_host(
+        _mtproto_web_panel_domain()
+    )
+    mask_path = Path("/etc/nginx/sites-available/mtproto-masking")
+    mask_original = mask_path.read_text(encoding="utf-8") if mask_path.is_file() else ""
+    mask_text = mask_original
+    if mask_original:
+        mask_text = _patch_mtproto_masking_vhost_text(
+            mask_original, panel_port=panel_port, domain=domain
+        )
+    if text == original and mask_text == mask_original:
+        return
+    path.write_text(text, encoding="utf-8")
+    if mask_path.is_file() and mask_text != mask_original:
+        mask_path.write_text(mask_text, encoding="utf-8")
+    rc, out, err = _run(["nginx", "-t"], timeout=20.0)
+    if rc != 0:
+        path.write_text(original, encoding="utf-8")
+        if mask_path.is_file():
+            mask_path.write_text(mask_original, encoding="utf-8")
+        raise RuntimeError((err or out or "nginx -t failed").strip())
+    rc, out, err = _run(["systemctl", "reload", "nginx"], timeout=20.0)
+    if rc != 0:
+        path.write_text(original, encoding="utf-8")
+        if mask_path.is_file():
+            mask_path.write_text(mask_original, encoding="utf-8")
+        _run(["nginx", "-t"], timeout=20.0)
+        _run(["systemctl", "reload", "nginx"], timeout=20.0)
+        raise RuntimeError((err or out or "nginx reload failed").strip())
 
 
 _AMNEZIA_STACK_CACHE_LOCK = threading.Lock()
@@ -5127,6 +5397,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 if w:
                     warnings.append(str(w))
 
+            cfg_after = _read_text(self._mtproto_config_path(), "")
+            if _mtproto_web_is_on(cfg_after):
+                try:
+                    _patch_mtproto_web_vhost_for_panel(cfg_after)
+                except Exception as ex:
+                    warnings.append(str(ex).strip() or "не удалось оставить обложку на домене WEB-прокси")
+
             self._set_mtproto_install_status(
                 running=False,
                 finished_at=int(time.time()),
@@ -5145,6 +5422,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             )
 
     def _sync_mtproto_derived_config(
+        self,
+        *,
+        persist_outbound_mode: str | None = None,
+        apply_upstream: bool = True,
+        restart_mtproto: bool = True,
+    ) -> dict:
+        with _MTPROTO_WEB_LOCK:
+            return self._sync_mtproto_derived_config_impl(
+                persist_outbound_mode=persist_outbound_mode,
+                apply_upstream=apply_upstream,
+                restart_mtproto=restart_mtproto,
+            )
+
+    def _sync_mtproto_derived_config_impl(
         self,
         *,
         persist_outbound_mode: str | None = None,
@@ -5182,10 +5473,15 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         env_domain = _access_domain_value() or _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
         domain_for_mask = env_domain or str(censor_now.get("tls_domain", "") or "").strip()
         env_mask_port = str(os.environ.get("AWG_UI_MASK_PORT", "") or "").strip()
-        try:
-            mask_port_for_mask = int(env_mask_port) if env_mask_port else int(censor_now.get("mask_port", 5000) or 5000)
-        except Exception:
-            mask_port_for_mask = 5000
+        # WEB-режим mtbuddy принимает только локальный masking на 8443. Пока он включён,
+        # панель на своём порту остаётся сайтом управления и не перехватывает mask_port.
+        if _mtproto_web_is_on(new_text):
+            mask_port_for_mask = _MTPROTO_WEB_MASK_PORT
+        else:
+            try:
+                mask_port_for_mask = int(env_mask_port) if env_mask_port else int(censor_now.get("mask_port", 5000) or 5000)
+            except Exception:
+                mask_port_for_mask = 5000
         new_text = _upsert_mtproto_censorship_cfg(new_text, domain_for_mask, mask_port_for_mask)
         pub = _access_public_ip_value(iface) or _mtproto_public_ip_from_iface(iface)
         mid = self._derive_middle_proxy_nat_ip(iface, mode)
@@ -5201,6 +5497,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         except OSError as e:
             return {"ok": False, "error": str(e)}
         _run(["chown", "mtproto:mtproto", cfg_path], timeout=2.0)
+        if _mtproto_web_is_on(new_text) and Path("/etc/nginx/sites-available/mtproto-web").is_file():
+            try:
+                _patch_mtproto_web_vhost_for_panel(new_text)
+            except Exception as ex:
+                warnings.append(str(ex).strip() or "не удалось оставить обложку на домене WEB-прокси")
         # MTProto policy routing lives in awg-webui-ifaces runtime script/unit.
         # Reinstall+restart the routing runtime to ensure latest project changes are applied.
         try:
@@ -5255,6 +5556,200 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         except Exception as ex:
             return str(ex)
 
+    def _run_mtbuddy(self, args: list[str], timeout: float, *, full: bool = False) -> tuple[int, str]:
+        if not shutil.which("mtbuddy"):
+            return 127, "mtbuddy не установлен. Сначала установите MTProto."
+        env = {
+            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+            "HOME": "/root",
+            "LANG": "C.UTF-8",
+            "TERM": "xterm",
+        }
+        try:
+            proc = subprocess.run(
+                ["mtbuddy", *args],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            return 124, "mtbuddy не ответил вовремя"
+        text = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip())
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if full:
+            return proc.returncode, "\n".join(lines)
+        return proc.returncode, "\n".join(lines[-12:])
+
+    def _mtbuddy_version(self) -> str:
+        _rc, ver_text = self._run_mtbuddy(["--version"], 20, full=True)
+        match = re.search(r"(\d+\.\d+\.\d+)", ver_text or "")
+        return match.group(1) if match else ""
+
+    def _mtbuddy_web_ready(self) -> bool:
+        version = self._mtbuddy_version()
+        if version and not _semver_gt(_MTPROTO_WEB_MIN_VERSION, version):
+            return True
+        _rc, text = self._run_mtbuddy(["--help"], 20, full=True)
+        return "setup web" in (text or "").lower()
+
+    def _ensure_mtbuddy_web_support(self) -> None:
+        _mtproto_web_status_update(phase="check", message="Проверяем версию mtbuddy…")
+        if self._mtbuddy_web_ready():
+            return
+        _mtproto_web_status_update(
+            phase="update",
+            message="Обновляем mtbuddy. Это может занять несколько минут…",
+        )
+        rc, out = self._run_mtbuddy(["update"], 150)
+        if rc != 0:
+            raise RuntimeError(out or "не удалось обновить mtbuddy до версии с WEB-прокси")
+        _mtproto_web_status_update(phase="check", message="Обновление mtbuddy готово, продолжаем…")
+        if not self._mtbuddy_web_ready():
+            raise RuntimeError("после обновления mtbuddy команда setup web недоступна")
+
+    def _write_mtproto_cfg(self, cfg_path: str, text: str) -> None:
+        _write_text(cfg_path, text if text.endswith("\n") else text + "\n")
+        _run(["chown", "mtproto:mtproto", cfg_path], timeout=2.0)
+
+    def _restore_mtproto_mask_port(self, cfg_path: str) -> None:
+        text = _read_text(cfg_path, "")
+        if not text.strip():
+            return
+        env_mask = str(os.environ.get("AWG_UI_MASK_PORT", "") or "").strip()
+        try:
+            port = int(env_mask) if env_mask else 5000
+        except Exception:
+            port = 5000
+        text = _upsert_toml_section_values(text, "web", {"enabled": "false", "only": "false"})
+        text = _upsert_mtproto_censorship_cfg(text, "", port)
+        self._write_mtproto_cfg(cfg_path, text)
+        _run(["systemctl", "restart", self._mtproto_service_name()], timeout=30.0)
+
+    def _op_mtproto_web_set(self, enabled: bool) -> dict:
+        cfg_path = self._mtproto_config_path()
+        cfg_text = _read_text(cfg_path, "")
+        if not cfg_text.strip():
+            raise RuntimeError("MTProto не установлен")
+        _mtproto_web_status_update(
+            running=True,
+            target_enabled=bool(enabled),
+            phase="stop" if not enabled else "check",
+            message="Выключаем WEB-прокси…" if not enabled else "Включаем WEB-прокси…",
+            ok=None,
+            error="",
+        )
+        try:
+            with _MTPROTO_WEB_LOCK:
+                result = self._op_mtproto_web_set_locked(enabled, cfg_path, cfg_text)
+        except Exception as ex:
+            _mtproto_web_status_fail(str(ex))
+            raise
+        _mtproto_web_status_update(running=False, phase="", message="", ok=True, error="")
+        return result
+
+    def _op_mtproto_web_set_locked(self, enabled: bool, cfg_path: str, cfg_text: str) -> dict:
+        if not enabled:
+            _mtproto_web_status_update(phase="stop", message="Останавливаем WEB-прокси…")
+            rc, out = self._run_mtbuddy(["setup", "web", "--remove"], 120)
+            _mtproto_web_status_update(phase="restore", message="Возвращаем обычный порт маскировки…")
+            self._restore_mtproto_mask_port(cfg_path)
+            if rc != 0 and _mtproto_web_is_on(_read_text(cfg_path, "")):
+                raise RuntimeError(out or "не удалось выключить WEB-прокси")
+            return {"ok": True, "enabled": False}
+
+        _mtproto_web_status_update(phase="check", message="Проверяем сертификат и домен…")
+        available, reason, host = _mtproto_web_availability()
+        if not available or not host:
+            raise RuntimeError(reason or "WEB-прокси недоступен")
+        raw_domain = _mtproto_web_panel_domain()
+        cert, key = _mtproto_letsencrypt_pair(raw_domain)
+        if not cert or not key:
+            raise RuntimeError("Сертификат Let's Encrypt для домена панели не найден.")
+        current = str(_mtproto_web_section(cfg_text).get("domain") or "").strip().strip('"')
+        current_host = _mtproto_web_host(current)
+        if current_host and current_host != host:
+            raise RuntimeError(
+                f"WEB-прокси уже привязан к {current}. Смена домена обнуляет выданные ссылки. "
+                "Сначала выключите WEB-прокси."
+            )
+        domain = current if current_host == host and current else host
+        self._ensure_mtbuddy_web_support()
+        _mtproto_web_status_update(phase="prepare", message="Записываем настройки WEB-прокси…")
+        staged = _upsert_toml_section_values(
+            _read_text(cfg_path, ""),
+            "web",
+            {
+                "enabled": "true",
+                "only": "false",
+                "domain": f'"{domain}"',
+                "mode": '"mask"',
+            },
+        )
+        staged = _upsert_mtproto_censorship_cfg(staged, "", _MTPROTO_WEB_MASK_PORT)
+        self._write_mtproto_cfg(cfg_path, staged)
+        _mtproto_web_status_update(phase="masking", message="Настраиваем маскировку nginx…")
+        rc, out = self._run_mtbuddy(["setup", "masking"], 150)
+        masking_site = Path("/etc/nginx/sites-enabled/mtproto-masking")
+        if rc != 0 or not masking_site.exists():
+            _mtproto_web_status_update(phase="rollback", message="Не получилось. Откатываем изменения…")
+            self._run_mtbuddy(["setup", "web", "--remove"], 60)
+            try:
+                self._restore_mtproto_mask_port(cfg_path)
+            except Exception:
+                pass
+            raise RuntimeError(out or "mtbuddy setup masking не выполнен")
+        _mtproto_web_status_update(phase="relay", message="Поднимаем реле WEB-прокси…")
+        rc, out = self._run_mtbuddy(
+            [
+                "setup",
+                "web",
+                "--domain",
+                domain,
+                "--mode",
+                "mask",
+                "--no-only",
+                "--cert",
+                cert,
+                "--key",
+                key,
+            ],
+            180,
+        )
+        relay_unit = Path("/etc/systemd/system/mtproto-web-relay.service")
+        web_site = Path("/etc/nginx/sites-enabled/mtproto-web")
+        if (
+            rc != 0
+            or not relay_unit.is_file()
+            or not web_site.exists()
+            or not _mtproto_web_is_on(_read_text(cfg_path, ""))
+        ):
+            _mtproto_web_status_update(phase="rollback", message="Не получилось. Откатываем изменения…")
+            self._run_mtbuddy(["setup", "web", "--remove"], 60)
+            try:
+                self._restore_mtproto_mask_port(cfg_path)
+            except Exception:
+                pass
+            raise RuntimeError(out or "mtbuddy setup web не выполнен")
+        if not (
+            self._service_is_active("mtproto-web-relay.service")
+            or self._service_is_active("mtproto-web-relay")
+        ):
+            _mtproto_web_status_update(phase="start", message="Запускаем сервис релея…")
+            _run(["systemctl", "enable", "--now", "mtproto-web-relay.service"], timeout=30.0)
+        _mtproto_web_status_update(phase="panel", message="Оставляем обложку сайта на этом домене…")
+        try:
+            _patch_mtproto_web_vhost_for_panel(_read_text(cfg_path, ""))
+        except Exception:
+            _mtproto_web_status_update(phase="rollback", message="Не получилось. Откатываем изменения…")
+            self._run_mtbuddy(["setup", "web", "--remove"], 60)
+            try:
+                self._restore_mtproto_mask_port(cfg_path)
+            except Exception:
+                pass
+            raise
+        return {"ok": True, "enabled": True, "domain": domain}
+
     def _unit_state(self, unit_name: str) -> dict:
         name = str(unit_name or "").strip()
         if not name:
@@ -5291,8 +5786,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             link_port = int(server_sec.get("public_port") or server_sec.get("port", 443) or 443)
         except Exception:
             link_port = 443
+        web_sec = _mtproto_web_section(cfg_text)
+        web_on = bool(web_sec.get("enabled"))
+        web_host = _mtproto_web_host(str(web_sec.get("domain") or ""))
+        web_available, web_reason, web_panel_host = _mtproto_web_availability()
         links_by_user: dict[str, str] = {}
         links_tme_by_user: dict[str, str] = {}
+        links_web_by_user: dict[str, str] = {}
+        links_web_tme_by_user: dict[str, str] = {}
         links_raw: list[str] = []
         if cfg_text and link_host:
             for u, sec in users.items():
@@ -5303,6 +5804,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     links_raw.append(f"{u}:")
                     links_raw.append(f"  tg: {tg}")
                     links_raw.append(f"  t.me: {tme}")
+                if web_on and web_host:
+                    web_tg, web_tme = _build_mtproto_web_links(web_host, sec)
+                    if web_tg:
+                        links_web_by_user[u] = web_tg
+                        links_web_tme_by_user[u] = web_tme
+                        links_raw.append(f"  web: {web_tg}")
 
         # Parse latest session counters from mtproto-proxy logs:
         # users_total=3 unassigned=2 users{alice=1,bob=0}
@@ -5360,6 +5867,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     "secret": sec,
                     "link": links_by_user.get(u, ""),
                     "link_tme": links_tme_by_user.get(u, ""),
+                    "link_web": links_web_by_user.get(u, ""),
+                    "link_web_tme": links_web_tme_by_user.get(u, ""),
                     "enabled": True,
                     "sessions": int(sessions_by_user.get(u, 0)),
                 }
@@ -5373,6 +5882,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     "secret": sec,
                     "link": "",
                     "link_tme": "",
+                    "link_web": "",
+                    "link_web_tme": "",
                     "enabled": False,
                     "sessions": int(sessions_by_user.get(u, 0)),
                 }
@@ -5494,6 +6005,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         pub_derived = _access_public_ip_value(iface_rt) or _mtproto_public_ip_from_iface(iface_rt)
         mid_raw = self._derive_middle_proxy_nat_ip(iface_rt, ui_mode)
         mid_derived = mid_raw if _ipv4_literal_ok(mid_raw) else ""
+        web_op = _mtproto_web_status_snapshot()
 
         return self._send_json(
             200,
@@ -5549,6 +6061,19 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     "nginx": nginx_state,
                     "health_timer": timer_state,
                     "mask_port_open_local": masking_ok,
+                },
+                "web": {
+                    "available": web_available,
+                    "unavailable_reason": web_reason,
+                    "enabled": web_on,
+                    "domain": web_host or web_panel_host,
+                    "only": bool(web_sec.get("only")),
+                    "relay_active": self._service_is_active("mtproto-web-relay.service")
+                    or self._service_is_active("mtproto-web-relay"),
+                    "busy": bool(web_op.get("running")),
+                    "phase": str(web_op.get("phase") or ""),
+                    "phase_message": str(web_op.get("message") or ""),
+                    "target_enabled": bool(web_op.get("target_enabled")),
                 },
             },
         )
@@ -5670,6 +6195,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
             return self._api_mtproto_state()
+
+        if sp == "/api/mtproto/web/status":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            return self._send_json(200, _mtproto_web_status_snapshot())
 
         if sp == "/api/amnezia/state":
             if self._auth_enabled and not self._session_user():
@@ -6190,6 +6720,17 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             res = self._sync_mtproto_derived_config(persist_outbound_mode=mode, apply_upstream=True)
             return self._send_json(200, res)
 
+        if sp == "/api/mtproto/web":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            if "enabled" not in body:
+                return self._send_text(400, "enabled required")
+            try:
+                return self._send_json(200, self._op_mtproto_web_set(bool(body.get("enabled"))))
+            except Exception as ex:
+                return self._send_text(500, str(ex))
+
         if sp == "/api/mtproto/install":
             if self._auth_enabled and not self._session_user():
                 return self._send_text(401, "Unauthorized")
@@ -6467,6 +7008,110 @@ def self_test() -> None:
             assert local["cert_state"] == "valid"
             assert local["cert_kind"] == "самоподписанный"
             assert _access_tls_needs_apply("") is False
+
+            assert _mtproto_web_host("Docs.Example.TEST.") == "docs.example.test"
+            assert _mtproto_web_host("203.0.113.10") == ""
+            assert _mtproto_web_host("localhost") == ""
+            secret = "00112233445566778899aabbccddeeff"
+            web_tg, web_tme = _build_mtproto_web_links("docs.example.test", secret)
+            assert web_tg == "tg://webproxy?server=docs.example.test&secret=dd" + secret
+            assert web_tme == "https://t.me/webproxy?server=docs.example.test&secret=dd" + secret
+            ee_tg, _ee_tme = _build_mtproto_proxy_links(
+                "docs.example.test",
+                443,
+                secret,
+                {"mask": True, "tls_domain": "docs.example.test"},
+            )
+            assert ee_tg.startswith("tg://proxy?")
+            assert "secret=ee" + secret in ee_tg
+            assert "webproxy" not in ee_tg
+
+            (cfg / "access.json").write_text(
+                '{"domain":"docs.example.test","public_ip":"203.0.113.10"}\n',
+                encoding="utf-8",
+            )
+            (cfg / "webui.env").write_text(
+                "AWG_UI_DOMAIN=docs.example.test\nAWG_UI_TLS_MODE=letsencrypt\n",
+                encoding="utf-8",
+            )
+            available, reason, host = _mtproto_web_availability()
+            assert available is True and host == "docs.example.test" and reason == ""
+            (cfg / "webui.env").write_text(
+                "AWG_UI_DOMAIN=wb.ru\nAWG_UI_TLS_MODE=self-signed\n",
+                encoding="utf-8",
+            )
+            available, reason, _host = _mtproto_web_availability()
+            assert available is False
+            assert "самоподписанный" in reason
+
+            staged = _upsert_toml_section_values(
+                "[censorship]\nmask = true\n",
+                "web",
+                {"enabled": "true", "only": "false", "domain": '"docs.example.test"'},
+            )
+            assert _mtproto_web_is_on(staged)
+            assert _mtproto_web_section(staged).get("only") is False
+            kept = _upsert_mtproto_censorship_cfg(staged, "docs.example.test", 8443)
+            assert "mask_port = 8443" in kept
+            assert _mtproto_web_is_on(kept)
+
+            vhost = (
+                "server {\n"
+                "    listen 127.0.0.1:8443 ssl;\n"
+                "    ssl_session_cache shared:MTPROTOWEB:2m;\n"
+                "    location / {\n"
+                "        proxy_pass http://127.0.0.1:8081;\n"
+                "    }\n"
+                "}\n"
+            )
+            patched = _patch_mtproto_web_vhost_text(
+                vhost, relay_port="8081", ws_path="/api/v1/socket", panel_port="8080"
+            )
+            assert "proxy_pass $awg_upstream;" in patched
+            assert "default http://127.0.0.1:8080;" in patched
+            assert "~1      http://127.0.0.1:8081;" in patched
+            assert "/api/v1/socket 1;" in patched
+            upstream_vhost = (
+                "map $http_upgrade $mtproto_web_upgrade {\n"
+                "    default upgrade;\n"
+                "    '' close;\n"
+                "}\n"
+                "server {\n"
+                "    listen 127.0.0.1:8443 ssl;\n"
+                "    listen 127.0.0.1:8444 ssl proxy_protocol;\n"
+                "    server_name docs.example.test;\n"
+                "    ssl_session_cache shared:MTPROTOWEB:2m;\n"
+                "    location / {\n"
+                "        proxy_pass http://127.0.0.1:8081;\n"
+                "        proxy_set_header X-Forwarded-For $proxy_protocol_addr;\n"
+                "    }\n"
+                "}\n"
+            )
+            upstream_patched = _patch_mtproto_web_vhost_text(
+                upstream_vhost, relay_port="8081", ws_path="/api/v1/socket", panel_port="8080"
+            )
+            assert "listen 127.0.0.1:8444 ssl proxy_protocol;" in upstream_patched
+            assert "proxy_pass $awg_upstream;" in upstream_patched
+            assert "proxy_pass http://127.0.0.1:8081;" not in upstream_patched
+            assert "map $http_upgrade $mtproto_web_upgrade" in upstream_patched
+            assert upstream_patched.startswith("# awg-uplink-panel-front\n")
+            masking = (
+                "server {\n"
+                "    listen 127.0.0.1:8443 ssl default_server;\n"
+                "    server_name docs.example.test;\n"
+                "    root /var/www/masking;\n"
+                "    location / {\n"
+                "        try_files $uri $uri/ =404;\n"
+                "    }\n"
+                "}\n"
+            )
+            masked = _patch_mtproto_masking_vhost_text(
+                masking, panel_port="8080", domain="docs.example.test"
+            )
+            assert "server_name _;" in masked
+            assert "awg-uplink-cover-front" in masked
+            assert "proxy_pass http://127.0.0.1:8080;" in masked
+            assert "try_files" not in masked
     finally:
         for key, value in saved_env.items():
             if value is None:

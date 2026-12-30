@@ -823,6 +823,50 @@ body::before {
   margin-top: 8px;
 }
 
+.mtp-web-row {
+  margin-bottom: 20px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mtp-web-status {
+  margin-top: 8px;
+}
+
+.mtp-web-status .status-text {
+  line-height: 1.35;
+}
+
+.mtp-web-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(27, 36, 43, 0.16);
+  border-top-color: var(--accent);
+  animation: busy-spin 0.9s linear infinite;
+  flex-shrink: 0;
+}
+
+.mtp-web-row.is-busy .mtp-web-status .dot {
+  display: none;
+}
+
+.mtp-web-row.is-busy .toggle-switch input:disabled + .toggle-switch-slider {
+  opacity: 1;
+  cursor: progress;
+  animation: mtp-web-pulse 1.15s ease-in-out infinite;
+}
+
+@keyframes mtp-web-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(93, 138, 116, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(93, 138, 116, 0.28);
+  }
+}
+
 .geo-routing-settings-card {
   margin-top: 18px;
 }
@@ -1635,9 +1679,14 @@ select:disabled option {
   text-overflow: ellipsis;
 }
 
+.mtp-user-link-web {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
 .mtp-user-actions {
   display: grid;
-  grid-template-columns: repeat(4, max-content);
+  grid-template-columns: repeat(5, max-content);
   gap: 6px;
   width: max-content;
   max-width: 100%;
