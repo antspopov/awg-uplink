@@ -37,6 +37,9 @@ DOCKER_SRC_PRIO_DEFAULT = 73
 EGRESS_NAT_COMMENT = "awg-amnezia-client-egress-snat"
 INGRESS_NAT_COMMENT = "awg-amnezia-client-ingress-snat"
 TUNNEL_NAT_COMMENT = "awg-amnezia-client-tunnel-snat"
+COMMON_WG_EGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-egress-snat"
+COMMON_WG_INGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-ingress-snat"
+CONTAINER_MASQUERADE_OIFS = ("eth0", "eth1")
 IFACE_APPLY_STATE = Path("/run/awg-webui-ifaces.state")
 DEFAULT_WG_SUBNET = "10.8.1.0/24"
 AMNEZIA_NET = "amnezia-dns-net"
@@ -549,6 +552,7 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
         parts = wg_route.split(":")
         if len(parts) == 3:
             run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
+    teardown_common_wg_snat(str(data.get("COMMON_WG_SNAT") or ""))
     state_path.unlink(missing_ok=True)
 
 
@@ -570,34 +574,250 @@ def container_ipv4_on_network(container: str, network: str = AMNEZIA_NET) -> str
     return normalize_client_host((proc.stdout or "").strip())
 
 
+def container_masquerade_delete_argv(wg_subnet: str, oif: str) -> list[str]:
+    """Argv for: iptables -t nat -D POSTROUTING -s <wg_subnet> -o <oif> -j MASQUERADE (start.sh form)."""
+    return [
+        "iptables",
+        "-t",
+        "nat",
+        "-D",
+        "POSTROUTING",
+        "-s",
+        wg_subnet,
+        "-o",
+        oif,
+        "-j",
+        "MASQUERADE",
+    ]
+
+
 def strip_container_wg_masquerade(container: str, wg_subnet: str) -> None:
     """Host policy keys off WG client /32; container start.sh MASQUERADE hides that source."""
     if not shutil.which("docker"):
         return
     if run(["docker", "inspect", "-f", "{{.Id}}", container], check=False).returncode != 0:
         return
-    for label in ("-o eth0", "-o eth1"):
+    for oif in CONTAINER_MASQUERADE_OIFS:
         while True:
             proc = run(
-                [
-                    "docker",
-                    "exec",
-                    container,
-                    "iptables",
-                    "-t",
-                    "nat",
-                    "-D",
-                    "POSTROUTING",
-                    "-s",
-                    wg_subnet,
-                    label,
-                    "-j",
-                    "MASQUERADE",
-                ],
+                ["docker", "exec", container, *container_masquerade_delete_argv(wg_subnet, oif)],
                 check=False,
             )
             if proc.returncode != 0:
                 break
+
+
+def plan_common_wg_egress_snat(env: dict[str, str], wg_subnet: str) -> dict[str, str] | None:
+    """Host SNAT for «Общий (директ)» users after container MASQUERADE is removed."""
+    eip = str(env.get("EGRESS_IP") or "").strip()
+    oif = str(env.get("EGRESS_DEV") or "").strip()
+    if not eip or not oif or not wg_subnet:
+        return None
+    return {"subnet": wg_subnet, "egress_ip": eip, "oif": oif}
+
+
+def _iptables_common_wg_egress_snat(wg_subnet: str, eip: str, oif: str) -> None:
+    check = run(
+        [
+            "iptables",
+            "-t",
+            "nat",
+            "-C",
+            "POSTROUTING",
+            "-s",
+            wg_subnet,
+            "!",
+            "-d",
+            wg_subnet,
+            "-o",
+            oif,
+            "-j",
+            "SNAT",
+            "--to-source",
+            eip,
+            "-m",
+            "comment",
+            "--comment",
+            COMMON_WG_EGRESS_NAT_COMMENT,
+        ],
+        check=False,
+    )
+    if check.returncode != 0:
+        run(
+            [
+                "iptables",
+                "-t",
+                "nat",
+                "-A",
+                "POSTROUTING",
+                "-s",
+                wg_subnet,
+                "!",
+                "-d",
+                wg_subnet,
+                "-o",
+                oif,
+                "-j",
+                "SNAT",
+                "--to-source",
+                eip,
+                "-m",
+                "comment",
+                "--comment",
+                COMMON_WG_EGRESS_NAT_COMMENT,
+            ],
+            check=False,
+        )
+
+
+def _iptables_common_wg_ingress_snat(wg_subnet: str, ing: str, oif: str) -> None:
+    check = run(
+        [
+            "iptables",
+            "-t",
+            "nat",
+            "-C",
+            "POSTROUTING",
+            "-m",
+            "conntrack",
+            "--ctorigdst",
+            f"{ing}/32",
+            "-s",
+            wg_subnet,
+            "!",
+            "-d",
+            wg_subnet,
+            "-o",
+            oif,
+            "-j",
+            "SNAT",
+            "--to-source",
+            ing,
+            "-m",
+            "comment",
+            "--comment",
+            COMMON_WG_INGRESS_NAT_COMMENT,
+        ],
+        check=False,
+    )
+    if check.returncode != 0:
+        run(
+            [
+                "iptables",
+                "-t",
+                "nat",
+                "-A",
+                "POSTROUTING",
+                "-m",
+                "conntrack",
+                "--ctorigdst",
+                f"{ing}/32",
+                "-s",
+                wg_subnet,
+                "!",
+                "-d",
+                wg_subnet,
+                "-o",
+                oif,
+                "-j",
+                "SNAT",
+                "--to-source",
+                ing,
+                "-m",
+                "comment",
+                "--comment",
+                COMMON_WG_INGRESS_NAT_COMMENT,
+            ],
+            check=False,
+        )
+
+
+def apply_common_wg_host_snat(env: dict[str, str], wg_subnet: str) -> list[str]:
+    """SNAT for users still on common mode; per-/32 override rules stay at chain head."""
+    specs: list[str] = []
+    plan = plan_common_wg_egress_snat(env, wg_subnet)
+    if not plan or not shutil.which("iptables"):
+        return specs
+    _iptables_common_wg_egress_snat(plan["subnet"], plan["egress_ip"], plan["oif"])
+    specs.append(f"{plan['subnet']}:{plan['egress_ip']}:{plan['oif']}:common-eg")
+    ing = str(env.get("INGRESS_IP") or "").strip()
+    idev = str(env.get("INGRESS_DEV") or plan["oif"]).strip()
+    if env.get("INGRESS_ENABLED", "0") == "1" and ing and ing != plan["egress_ip"]:
+        _iptables_common_wg_ingress_snat(wg_subnet, ing, idev)
+        specs.append(f"{wg_subnet}:{ing}:{idev}:common-ing")
+    return specs
+
+
+def teardown_common_wg_snat(specs: str) -> None:
+    for spec in specs.split():
+        parts = spec.split(":")
+        if len(parts) < 4:
+            continue
+        wg_subnet, snat_ip, oif, kind = parts[0], parts[1], parts[2], parts[3]
+        if kind == "common-ing":
+            comment = COMMON_WG_INGRESS_NAT_COMMENT
+            while True:
+                proc = run(
+                    [
+                        "iptables",
+                        "-t",
+                        "nat",
+                        "-D",
+                        "POSTROUTING",
+                        "-m",
+                        "conntrack",
+                        "--ctorigdst",
+                        f"{snat_ip}/32",
+                        "-s",
+                        wg_subnet,
+                        "!",
+                        "-d",
+                        wg_subnet,
+                        "-o",
+                        oif,
+                        "-j",
+                        "SNAT",
+                        "--to-source",
+                        snat_ip,
+                        "-m",
+                        "comment",
+                        "--comment",
+                        comment,
+                    ],
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
+        elif kind == "common-eg":
+            comment = COMMON_WG_EGRESS_NAT_COMMENT
+            while True:
+                proc = run(
+                    [
+                        "iptables",
+                        "-t",
+                        "nat",
+                        "-D",
+                        "POSTROUTING",
+                        "-s",
+                        wg_subnet,
+                        "!",
+                        "-d",
+                        wg_subnet,
+                        "-o",
+                        oif,
+                        "-j",
+                        "SNAT",
+                        "--to-source",
+                        snat_ip,
+                        "-m",
+                        "comment",
+                        "--comment",
+                        comment,
+                    ],
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    break
 
 
 def ensure_host_wg_subnet_route(wg_subnet: str, via_ip: str, dev: str) -> str:
@@ -791,8 +1011,10 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
             snat_rules.append(f"{host}:{snat_ip}:{oif}:{kind}")
             _iptables_snat_insert(host, snat_ip, oif, kind, ingress_ip=ingress_ip)
 
-    wg_route = ""
     wg_subnet = wg_subnet_from_env(env)
+    common_wg_snat_specs = apply_common_wg_host_snat(env, wg_subnet)
+
+    wg_route = ""
     bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
     for name in containers:
         via = container_ipv4_on_network(name)
@@ -808,6 +1030,8 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         + " ".join(snat_rules)
         + "\nWG_SUBNET_ROUTE="
         + wg_route
+        + "\nCOMMON_WG_SNAT="
+        + " ".join(common_wg_snat_specs)
         + "\n",
         encoding="utf-8",
     )
@@ -946,6 +1170,35 @@ def self_test() -> None:
     )
     assert any(kind == "eg" for *_, kind in snat_eg)
     assert all(kind != "tun" for *_, kind in snat_eg)
+
+    strip_argv = container_masquerade_delete_argv("10.8.1.0/24", "eth0")
+    assert strip_argv == [
+        "iptables",
+        "-t",
+        "nat",
+        "-D",
+        "POSTROUTING",
+        "-s",
+        "10.8.1.0/24",
+        "-o",
+        "eth0",
+        "-j",
+        "MASQUERADE",
+    ]
+    assert "-o eth0" not in strip_argv
+    assert strip_argv[strip_argv.index("-o") + 1] == "eth0"
+    common_plan = plan_common_wg_egress_snat(
+        {"EGRESS_IP": "203.0.113.1", "EGRESS_DEV": "eth0"},
+        "10.8.1.0/24",
+    )
+    assert common_plan and common_plan["egress_ip"] == "203.0.113.1"
+    mixed = build_routing_policy(
+        [ClientOverride("amnezia-awg2", "PUB", "10.8.1.2", ROUTE_EGRESS)],
+        ROUTE_EGRESS,
+    )
+    override_ips = set(mixed.egress_rule_hosts) | set(mixed.tunnel_rule_hosts)
+    assert "10.8.1.99" not in override_ips
+    assert plan_common_wg_egress_snat(env_stub, DEFAULT_WG_SUBNET) is not None
 
     print("self-test ok")
 
