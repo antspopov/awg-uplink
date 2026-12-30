@@ -2247,7 +2247,7 @@ function isInterfaceConfigReady(cfg) {
   return Boolean(String(cfg.egress_dev || "").trim() && String(cfg.egress_ip || "").trim());
 }
 
-const ADMIN_SCREENS = ["overview", "interfaces", "access", "amnezia", "tunnels", "routing", "dns", "notify", "mtproto", "cover", "admins"];
+const ADMIN_SCREENS = ["overview", "interfaces", "access", "tunnels", "routing", "dns", "amnezia", "mtproto", "admins", "cover", "notify"];
 let requestedAdminScreen = "";
 
 function currentAdminScreen() {
