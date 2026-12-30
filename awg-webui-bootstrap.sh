@@ -498,6 +498,7 @@ amneziawg_load_kmod() {
 
 # Обновление кладёт новый .ko на диск, но загруженный модуль остаётся старым, пока его не выгрузить.
 # Туннели после этого поднимает post_update_refresh_services.
+# Интерфейс сохранённого контейнера Amnezia поднимает awg-uplink-amnezia-install.sh.
 amneziawg_reload_kmod() {
   log "перезагрузка модуля ядра amneziawg"
   amneziawg_stop_tunnels_for_kmod
