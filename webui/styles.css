@@ -2402,9 +2402,20 @@ textarea {
   margin-right: 6px;
 }
 
+.amnezia-route-select {
+  width: 100%;
+  max-width: 196px;
+  font-size: 12px;
+}
+
 .amnezia-user-item {
   display: grid;
-  grid-template-columns: minmax(140px, 1.2fr) minmax(110px, 0.8fr) minmax(140px, 1fr) minmax(220px, 1.2fr);
+  grid-template-columns:
+    minmax(140px, 1.2fr)
+    minmax(110px, 0.8fr)
+    minmax(140px, 1fr)
+    minmax(150px, 0.95fr)
+    minmax(220px, 1.2fr);
   gap: 8px;
   align-items: center;
   border: 1px solid rgba(255, 255, 255, 0.12);

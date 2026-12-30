@@ -1395,7 +1395,18 @@ def revoke_user(backend: DockerBackend, container: str, client_id: str) -> dict:
     if cid not in peer_ids and len(new_table) == len(table):
         raise AmneziaError("Пользователь не найден.", 404)
     backend.write_file(spec["name"], CLIENTS_TABLE, dump_clients_table(new_table))
+    _drop_client_route(spec["name"], cid)
     return {"ok": True, "container": spec["name"], "id": cid}
+
+
+def _drop_client_route(container: str, client_id: str) -> None:
+    routes_py = Path(__file__).resolve().parent / "awg-uplink-amnezia-client-routes.py"
+    if not routes_py.is_file():
+        return
+    run(
+        [sys.executable, str(routes_py), "set-route", "--container", container, "--id", client_id, "--route", "common"],
+        timeout=10.0,
+    )
 
 
 def redact_secrets(text: str) -> str:

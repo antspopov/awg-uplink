@@ -563,6 +563,12 @@ function shortClientId(id) {
 let amneziaUserModalMode = "create";
 let amneziaRenameTarget = null;
 let amneziaStateCache = null;
+const AMNEZIA_ROUTE_OPTIONS = [
+  { value: "common", label: "Общий (директ)" },
+  { value: "egress", label: "В egress" },
+  { value: "tunnel", label: "В туннель" },
+  { value: "geo", label: "Геомаршрутизация" },
+];
 
 function closeModal(overlayId) {
   const overlay = document.getElementById(overlayId);
@@ -757,6 +763,7 @@ function renderAmneziaState(state) {
     const row = document.createElement("div");
     row.className = "amnezia-user-item";
     const hs = u.latest_handshake ? `handshake: ${u.latest_handshake}` : "нет handshake";
+    const route = String(u.route || "common");
     row.innerHTML = `
       <div class="mtp-user-main">
         <div class="mtp-user-name">${escapeHtml(u.name || "Без имени")}</div>
@@ -764,6 +771,14 @@ function renderAmneziaState(state) {
       </div>
       <div>${escapeHtml(u.address || "—")}</div>
       <div class="mtp-user-meta">${escapeHtml(hs)}</div>
+      <div class="amnezia-route-cell">
+        <select class="amnezia-route-select" data-amn-route-container="${escapeHtml(u.container)}" data-amn-route-id="${escapeHtml(u.id)}" data-amn-route-address="${escapeHtml(u.address || "")}" aria-label="Маршрут пользователя">
+          ${AMNEZIA_ROUTE_OPTIONS.map(
+            (opt) =>
+              `<option value="${escapeHtml(opt.value)}"${opt.value === route ? " selected" : ""}>${escapeHtml(opt.label)}</option>`
+          ).join("")}
+        </select>
+      </div>
       <div class="mtp-user-actions">
         <button class="mini-btn user-action" data-amn-rename="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" data-amn-name="${escapeHtml(u.name || "")}" type="button">Переименовать</button>
         <button class="mini-btn mini-btn--danger user-action" data-amn-revoke="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" type="button">Отозвать</button>
@@ -1253,6 +1268,32 @@ function initAmneziaPanel() {
       toast(message, "error", 4200);
     }
   });
+  $("amneziaUsersBody").addEventListener("change", async (ev) => {
+    const sel = ev.target && ev.target.closest ? ev.target.closest("select.amnezia-route-select") : null;
+    if (!sel) return;
+    const container = sel.getAttribute("data-amn-route-container") || "";
+    const id = sel.getAttribute("data-amn-route-id") || "";
+    const address = sel.getAttribute("data-amn-route-address") || "";
+    const route = sel.value;
+    const prev = sel.getAttribute("data-amn-route-prev") || route;
+    sel.disabled = true;
+    try {
+      const res = await postJson("/api/amnezia/users/route", { container, id, route, address });
+      if (res && res.routing_apply_error) {
+        setStatusById("amneziaUsersStatus", "dot--warn", "маршрут сохранён, apply: ошибка");
+      } else {
+        setStatusById("amneziaUsersStatus", "dot--ok", "маршрут применён");
+      }
+      sel.setAttribute("data-amn-route-prev", route);
+      await refreshAmneziaState();
+    } catch (e) {
+      sel.value = prev;
+      setStatusById("amneziaUsersStatus", "dot--bad", "не удалось сохранить маршрут");
+    } finally {
+      sel.disabled = false;
+    }
+  });
+
   $("amneziaUsersBody").addEventListener("click", async (ev) => {
     const renameBtn = ev.target.closest("[data-amn-rename]");
     const revokeBtn = ev.target.closest("[data-amn-revoke]");

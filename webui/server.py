@@ -64,6 +64,44 @@ def _amnezia_clients_script() -> str:
     return candidates[0]
 
 
+def _amnezia_client_routes_script() -> str:
+    candidates = [
+        "/usr/local/sbin/awg-uplink-amnezia-client-routes.py",
+        str(Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-amnezia-client-routes.py"),
+        str(Path("/opt/awg-uplink/lib/awg-uplink-amnezia-client-routes.py")),
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return candidates[0]
+
+
+_CLIENT_ROUTES_MODULE = None
+
+
+def _load_client_routes_module():
+    global _CLIENT_ROUTES_MODULE
+    if _CLIENT_ROUTES_MODULE is not None:
+        return _CLIENT_ROUTES_MODULE
+    script = _amnezia_client_routes_script()
+    path = Path(script)
+    if not path.is_file():
+        return None
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("awg_uplink_amnezia_client_routes", path)
+    if not spec or not spec.loader:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    _CLIENT_ROUTES_MODULE = mod
+    return mod
+
+
+AMNEZIA_USER_ROUTES = frozenset({"common", "egress", "tunnel", "geo"})
+
+
 def _amnezia_install_script() -> str:
     candidates = [
         "/usr/local/sbin/awg-uplink-amnezia-install.sh",
@@ -4300,6 +4338,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             raise RuntimeError("mihomo runtime files are missing (lib/systemd)")
         shutil.copyfile(mihomo_apply_src, "/usr/local/sbin/awg-uplink-mihomo-apply.py")
         os.chmod("/usr/local/sbin/awg-uplink-mihomo-apply.py", 0o755)
+        client_routes_src = str(root / "lib" / "awg-uplink-amnezia-client-routes.py")
+        if Path(client_routes_src).is_file():
+            shutil.copyfile(client_routes_src, "/usr/local/sbin/awg-uplink-amnezia-client-routes.py")
+            os.chmod("/usr/local/sbin/awg-uplink-amnezia-client-routes.py", 0o755)
         shutil.copyfile(mihomo_install_src, "/usr/local/sbin/awg-uplink-mihomo-install.sh")
         os.chmod("/usr/local/sbin/awg-uplink-mihomo-install.sh", 0o755)
         shutil.copyfile(mihomo_unit_src, "/etc/systemd/system/awg-uplink-mihomo.service")
@@ -4364,6 +4406,13 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         _run(["systemctl", "enable", "awg-uplink-firewall.service"], timeout=3.0)
         _run(["systemctl", "restart", "awg-uplink-firewall.service"], timeout=30.0)
 
+    def _run_mihomo_apply(self) -> None:
+        script = Path("/usr/local/sbin/awg-uplink-mihomo-apply.py")
+        if not script.is_file():
+            script = self._runtime_src_root() / "lib" / "awg-uplink-mihomo-apply.py"
+        if script.is_file():
+            _run(["python3", str(script)], timeout=120.0)
+
     def _apply_iface_routing(self, cfg: dict | None = None):
         """Apply interface routing; optional cfg to refresh geo policy tables after restart."""
         if cfg is None:
@@ -4383,6 +4432,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if str(cfg.get("route_mode", "")).strip().lower() == "georouting":
             self._apply_geo_ip_runtime(cfg, run_refresh_now=True)
             self._apply_geo_domain_runtime(cfg, run_refresh_now=True)
+        else:
+            self._run_mihomo_apply()
 
     def _apply_geo_ip_runtime(self, cfg: dict, *, run_refresh_now: bool = True):
         """run_refresh_now: однократный запуск awg-uplink-geo-ip-refresh.service (подтянуть списки в nft).
@@ -5193,12 +5244,28 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         with _AMNEZIA_INSTALL_LOCK:
             _AMNEZIA_INSTALL_STATE.update(updates)
 
+    def _enrich_amnezia_client_routes(self, payload: dict) -> dict:
+        mod = _load_client_routes_module()
+        if mod and isinstance(payload, dict):
+            try:
+                mod.sync_addresses_from_status(payload)
+                mod.enrich_users_with_routes(payload)
+            except Exception:
+                pass
+        return payload
+
+    def _apply_amnezia_user_route_runtime(self) -> None:
+        cfg = self._load_iface_config()
+        if isinstance(cfg, dict):
+            self._apply_iface_routing(cfg)
+
     def _api_amnezia_state(self):
         rc, payload = _run_amnezia_clients(["status"], timeout=40.0)
         payload["install"] = self._amnezia_install_status()
         if rc != 0 and not payload.get("error"):
             payload["ok"] = False
             payload["error"] = "Не удалось прочитать пользователей AmneziaVPN."
+        self._enrich_amnezia_client_routes(payload)
         return self._send_json(200 if rc == 0 else 500, payload)
 
     def _run_amnezia_install_worker(self):
@@ -6759,7 +6826,41 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             )
             if rc != 0 or not payload.get("ok"):
                 return self._send_text(400, str(payload.get("error") or "Не удалось отозвать пользователя."))
+            try:
+                self._apply_amnezia_user_route_runtime()
+            except Exception as ex:
+                payload["routing_apply_error"] = str(ex)
             return self._send_json(200, payload)
+
+        if sp == "/api/amnezia/users/route":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            container = str(body.get("container") or "").strip()
+            client_id = str(body.get("id") or "").strip()
+            route = str(body.get("route") or "common").strip().lower()
+            if route == "georouting":
+                route = "geo"
+            if container not in ("amnezia-awg", "amnezia-awg2") or not client_id:
+                return self._send_text(400, "Нужны контейнер и пользователь.")
+            if route not in AMNEZIA_USER_ROUTES:
+                return self._send_text(400, "route must be common|egress|tunnel|geo")
+            mod = _load_client_routes_module()
+            if mod is None:
+                return self._send_text(500, "Модуль маршрутизации пользователей AmneziaVPN не установлен.")
+            address = str(body.get("address") or "").strip()
+            try:
+                saved = mod.set_user_route(container, client_id, route, address)
+            except Exception as ex:
+                return self._send_text(500, str(ex))
+            try:
+                self._apply_amnezia_user_route_runtime()
+            except Exception as ex:
+                saved["routing_apply_error"] = str(ex)
+            mod2 = _load_client_routes_module()
+            if mod2:
+                saved["route_label"] = mod2.ROUTE_UI_LABELS.get(saved.get("route", ""), saved.get("route", ""))
+            return self._send_json(200, saved)
 
         if sp == "/api/tunnel/delete":
             if self._auth_enabled and not self._session_user():
@@ -7232,6 +7333,11 @@ def self_test() -> None:
             (cfg / "webui.env").write_text("AWG_UI_TLS_MODE=self-signed\n", encoding="utf-8")
             assert _ntfy_subscription_display_name() == "AWG SG 203.0.113.55"
             assert quote(_ntfy_subscription_display_name()) == "AWG%20SG%20203.0.113.55"
+
+            cr_script = _amnezia_client_routes_script()
+            assert Path(cr_script).is_file()
+            cr_rc, cr_out, _ = _run(["python3", cr_script, "self-test"], timeout=45.0)
+            assert cr_rc == 0 and "self-test ok" in (cr_out or "")
     finally:
         for key, value in saved_env.items():
             if value is None:

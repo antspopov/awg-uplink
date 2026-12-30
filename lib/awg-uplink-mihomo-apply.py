@@ -193,6 +193,72 @@ def geo_active(iface: dict, geo: dict) -> bool:
     return bool(geo.get("ipMode")) or bool(geo.get("domainMode"))
 
 
+CLIENT_POLICY_PATH = Path("/run/awg-amnezia-client-routing.policy.json")
+
+
+def load_client_policy() -> dict:
+    if not CLIENT_POLICY_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(CLIENT_POLICY_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def mihomo_should_run(iface: dict, geo: dict, client_policy: dict | None = None) -> bool:
+    client_policy = client_policy if client_policy is not None else load_client_policy()
+    if client_policy.get("mihomo_needed"):
+        return True
+    return geo_active(iface, geo)
+
+
+def _policy_hosts(client_policy: dict, key: str) -> list[str]:
+    raw = client_policy.get(key)
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        host = str(item or "").strip().split("/", 1)[0].strip()
+        if host and host not in out:
+            out.append(host)
+    return out
+
+
+def render_client_steering_extras(
+    *,
+    global_georouting: bool,
+    bypass_hosts: list[str],
+    force_hosts: list[str],
+    skip_iif: list[str],
+    endpoint_guard: str,
+    mark_hex: str,
+    tproxy_port: int,
+) -> str:
+    lines: list[str] = []
+    guard = (endpoint_guard + " ").strip()
+    if guard:
+        guard = guard + " "
+    skip = " ".join(skip_iif)
+    for host in bypass_hosts:
+        lines.append(f"    ip saddr {host} return")
+    if global_georouting:
+        catch = (
+            f"    {skip} fib daddr type != local meta l4proto {{ tcp, udp }} th dport != 53 "
+            f"{guard}counter meta mark set {mark_hex} tproxy ip to 127.0.0.1:{tproxy_port}"
+        )
+        lines.append(catch)
+    else:
+        for host in force_hosts:
+            lines.append(
+                f"    ip saddr {host} {skip} fib daddr type != local meta l4proto {{ tcp, udp }} "
+                f"th dport != 53 {guard}counter meta mark set {mark_hex} tproxy ip to 127.0.0.1:{tproxy_port}"
+            )
+    if not lines:
+        return ""
+    return "\n".join(lines) + "\n"
+
+
 def build_lists(geo: dict) -> dict[str, list[str]]:
     lists = geo.get("lists", {}) if isinstance(geo.get("lists"), dict) else {}
     ip_include = collect_ready("ip", geo, IP_CACHE, normalize_cidrs)
@@ -456,6 +522,7 @@ def render_steering_rules(
     geo: dict,
     endpoints: list[str],
     reply_skips: list[tuple[str, int]] | None = None,
+    client_policy: dict | None = None,
 ) -> str:
     egress = nft_escape(str(iface.get("egress_dev") or "eth0").strip() or "eth0")
     ingress = str(iface.get("ingress_dev") or "").strip()
@@ -469,6 +536,32 @@ def render_steering_rules(
     amnezia_skips = render_amnezia_reply_skips(
         reply_skips if reply_skips is not None else amnezia_reply_skips()
     )
+    client_policy = client_policy if client_policy is not None else load_client_policy()
+    global_georouting = geo_active(iface, geo)
+    steer_all_forward = global_georouting or bool(geo.get("domainMode")) or bool(geo.get("ipMode"))
+    bypass_hosts = _policy_hosts(client_policy, "bypass_tproxy_hosts")
+    force_hosts = _policy_hosts(client_policy, "force_tproxy_hosts")
+    client_extras = render_client_steering_extras(
+        global_georouting=steer_all_forward and not force_hosts,
+        bypass_hosts=bypass_hosts,
+        force_hosts=force_hosts,
+        skip_iif=skip_iif,
+        endpoint_guard=endpoint_guard,
+        mark_hex=MARK_TPROXY_HEX,
+        tproxy_port=TPROXY_PORT,
+    )
+    catch_all = ""
+    if not client_extras and steer_all_forward and not force_hosts:
+        guard = (endpoint_guard + " ").strip()
+        if guard:
+            guard = guard + " "
+        catch_all = (
+            "    "
+            + " ".join(skip_iif)
+            + " fib daddr type != local meta l4proto { tcp, udp } th dport != 53 "
+            + guard
+            + f"counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}\n"
+        )
     # redirect is valid only in a nat chain. Putting it in the filter
     # prerouting chain makes nft reject the whole table ("Operation not
     # supported"), so domain mode left every flow on the kernel default.
@@ -490,9 +583,8 @@ def render_steering_rules(
     meta mark 0x7784 return
     meta mark 0x7785 return
     meta mark 200 return
-{amnezia_skips}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
-    {" ".join(skip_iif)} fib daddr type != local meta l4proto {{ tcp, udp }} th dport != 53 {endpoint_guard} counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}
-  }}
+{amnezia_skips}{client_extras}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
+{catch_all}  }}
 {dns_chain}  chain output {{
     type route hook output priority mangle; policy accept;
     meta mark {MARK_OUT_HEX} return
@@ -540,10 +632,17 @@ def install_steering(
     geo: dict,
     endpoints: list[str],
     env: dict[str, str] | None = None,
+    client_policy: dict | None = None,
 ) -> None:
     # Tunnels may have come up first and left src_valid_mark=1.
     ensure_tproxy_sysctls()
-    rules = render_steering_rules(iface, geo, endpoints, amnezia_reply_skips(env))
+    rules = render_steering_rules(
+        iface,
+        geo,
+        endpoints,
+        amnezia_reply_skips(env),
+        client_policy=client_policy,
+    )
     tmp = Path(f"/tmp/awg-mihomo-{os.getpid()}.nft")
     tmp.write_text(rules, encoding="utf-8")
     try:
@@ -611,7 +710,8 @@ def apply(dry_run: bool = False, home: Path | None = None) -> int:
     iface = load_json(IFACE_JSON)
     geo = load_json(GEO_JSON)
     env = read_env(IFACE_ENV)
-    if not geo_active(iface, geo):
+    client_policy = load_client_policy()
+    if not mihomo_should_run(iface, geo, client_policy):
         if not dry_run:
             remove_steering()
             stop_service()
@@ -637,7 +737,7 @@ def apply(dry_run: bool = False, home: Path | None = None) -> int:
     remove_steering()
     cleanup_legacy()
     start_service()
-    install_steering(iface, geo, endpoints, env)
+    install_steering(iface, geo, endpoints, env, client_policy=client_policy)
     print("mihomo geo routing applied")
     return 0
 

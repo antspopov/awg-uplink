@@ -716,6 +716,18 @@ save_state() {
 }
 
 remove_rules() {
+  if command -v python3 >/dev/null 2>&1; then
+    local client_py=""
+    for cand in \
+      /usr/local/sbin/awg-uplink-amnezia-client-routes.py \
+      /opt/awg-uplink/lib/awg-uplink-amnezia-client-routes.py \
+      "$(dirname "$0")/awg-uplink-amnezia-client-routes.py"; do
+      [[ -f "$cand" ]] || continue
+      client_py="$cand"
+      break
+    done
+    [[ -n "$client_py" ]] && python3 "$client_py" remove 2>/dev/null || true
+  fi
   # shellcheck disable=SC1090
   [[ -f $STATE_FILE ]] && . "$STATE_FILE"
   local idev="${INGRESS_IP:-}"
@@ -1029,6 +1041,23 @@ apply_cfg() {
   local mtproto_mode="${MTPROTO_OUTBOUND_MODE:-$ROUTE_MODE}"
   setup_mtproto_fwmark_policy "$mtproto_mode"
   save_state "$old_default"
+
+  if command -v python3 >/dev/null 2>&1; then
+    local client_py=""
+    for cand in \
+      /usr/local/sbin/awg-uplink-amnezia-client-routes.py \
+      /opt/awg-uplink/lib/awg-uplink-amnezia-client-routes.py \
+      "$(dirname "$0")/awg-uplink-amnezia-client-routes.py"; do
+      [[ -f "$cand" ]] || continue
+      client_py="$cand"
+      break
+    done
+    if [[ -n "$client_py" ]]; then
+      if ! python3 "$client_py" apply; then
+        log "per-client Amnezia routing apply failed"
+      fi
+    fi
+  fi
 
   log "applied: mode=${ROUTE_MODE}, egress=${EGRESS_DEV}/${EGRESS_IP} gw=${EGRESS_GW:-none}, ingress_enabled=${INGRESS_ENABLED:-0}"
 }
