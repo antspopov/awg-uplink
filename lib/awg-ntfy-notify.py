@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -102,6 +104,75 @@ def _normalize_server_url(url: str) -> str:
     return (url or "").strip().rstrip("/")
 
 
+def _load_json_dict(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _ipv4_ok(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    try:
+        return isinstance(ipaddress.ip_address(text), ipaddress.IPv4Address)
+    except ValueError:
+        return False
+
+
+def _access_domain_ok(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text or len(text) > 253 or text.startswith(".") or text.endswith("."):
+        return False
+    if _ipv4_ok(text):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z0-9.-]+", text) and "." in text)
+
+
+def _iface_is_split(iface: dict) -> bool:
+    egress_ip = str(iface.get("egress_ip") or "").strip()
+    ingress_ip = str(iface.get("ingress_ip") or "").strip()
+    egress_dev = str(iface.get("egress_dev") or "").strip()
+    ingress_dev = str(iface.get("ingress_dev") or "").strip()
+    return bool(ingress_ip and ingress_dev and (ingress_ip != egress_ip or ingress_dev != egress_dev))
+
+
+def _default_access_public_ip(iface: dict) -> str:
+    egress_ip = str(iface.get("egress_ip") or "").strip()
+    ingress_ip = str(iface.get("ingress_ip") or "").strip()
+    if _iface_is_split(iface):
+        ip = ingress_ip
+    else:
+        ip = egress_ip or ingress_ip
+    return ip if _ipv4_ok(ip) else ""
+
+
+def client_facing_host() -> str:
+    access = _load_json_dict(CFG / "access.json")
+    domain = str(access.get("domain") or "").strip()
+    if domain and _access_domain_ok(domain):
+        return domain
+    public_ip = str(access.get("public_ip") or "").strip()
+    if public_ip and _ipv4_ok(public_ip):
+        return public_ip
+    iface = _load_json_dict(CFG / "interfaces.json")
+    legacy = str(iface.get("public_ingress_ip") or "").strip()
+    if legacy and _ipv4_ok(legacy):
+        return legacy
+    return _default_access_public_ip(iface)
+
+
+def subscription_display_name() -> str:
+    host = str(client_facing_host() or "").strip()
+    if host:
+        return f"AWG SG {host}"
+    return "AWG SG"
+
+
 def subscribe_url(cfg: dict) -> str:
     base = _normalize_server_url(str(cfg.get("server_url") or ""))
     topic = str(cfg.get("topic") or "").strip().strip("/")
@@ -154,7 +225,7 @@ def send_message(
 
     url = f"{base}/{topic}"
     headers = {
-        "Title": _http_header_val((title or "AWG Split Gate")[:250]),
+        "Title": _http_header_val((title or subscription_display_name())[:250]),
         "Priority": _priority_name(int(priority or 4)),
         "User-Agent": "awg-uplink-notify/1.0",
     }
@@ -303,7 +374,7 @@ def notify_test() -> bool:
     if not cfg.get("enabled"):
         return False
     return send_message(
-        "Тест AWG Split Gate",
+        f"Тест {subscription_display_name()}",
         "Уведомления ntfy настроены и работают.",
         priority=4,
         tags=["white_check_mark"],

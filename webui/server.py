@@ -1822,6 +1822,13 @@ def _client_facing_host(iface: dict | None = None) -> str:
     return ""
 
 
+def _ntfy_subscription_display_name(iface: dict | None = None) -> str:
+    host = str(_client_facing_host(iface) or "").strip()
+    if host:
+        return f"AWG SG {host}"
+    return "AWG SG"
+
+
 _CERT_RENEW_WITHIN_SEC = 30 * 24 * 3600
 
 
@@ -3134,7 +3141,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return ""
             if u.port:
                 host = f"{host}:{u.port}"
-            display = quote("AWG Split Gate")
+            display = quote(_ntfy_subscription_display_name(self._load_iface_config()))
             return f"ntfy://{host}/{topic}?display={display}"
         except Exception:
             return ""
@@ -7197,6 +7204,15 @@ def self_test() -> None:
             assert "awg-uplink-cover-front" in masked
             assert "proxy_pass http://127.0.0.1:8080;" in masked
             assert "try_files" not in masked
+
+            assert _ntfy_subscription_display_name() == "AWG SG docs.example.test"
+            (cfg / "access.json").write_text(
+                '{"domain":"","public_ip":"203.0.113.55"}\n',
+                encoding="utf-8",
+            )
+            (cfg / "webui.env").write_text("AWG_UI_TLS_MODE=self-signed\n", encoding="utf-8")
+            assert _ntfy_subscription_display_name() == "AWG SG 203.0.113.55"
+            assert quote(_ntfy_subscription_display_name()) == "AWG%20SG%20203.0.113.55"
     finally:
         for key, value in saved_env.items():
             if value is None:
