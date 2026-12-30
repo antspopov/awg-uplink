@@ -788,6 +788,14 @@ def admin_ssh_host() -> str:
     return client_facing_host()
 
 
+def amnezia_connection_name(host: str, username: str, *, admin: bool) -> str:
+    """Name shown in the Amnezia app: client host, then role and username."""
+    host_text = str(host or "").strip()
+    user_text = re.sub(r"\s+", " ", str(username or "")).strip()
+    role = "admin" if admin else "user"
+    return " ".join(part for part in (host_text, role, user_text) if part)
+
+
 def load_iface_endpoint() -> str:
     return client_facing_host()
 
@@ -1303,7 +1311,7 @@ def create_user(backend: DockerBackend, container: str, name: str, endpoint: str
         {
             "format_version": FORMAT_VERSION,
             "hostName": host,
-            "description": client_name,
+            "description": amnezia_connection_name(host, client_name, admin=False),
             "defaultContainer": spec["name"],
             "dns1": dns1,
             "dns2": dns2,
@@ -1477,7 +1485,7 @@ AllowedIPs = 10.8.1.1/32
     payload = {
         "format_version": FORMAT_VERSION,
         "hostName": "203.0.113.10",
-        "description": "phone",
+        "description": amnezia_connection_name("203.0.113.10", "phone", admin=False),
         "defaultContainer": "amnezia-awg2",
         "containers": [{"container": "amnezia-awg2", "awg": awg}],
     }
@@ -1486,7 +1494,10 @@ AllowedIPs = 10.8.1.1/32
     decoded = json.loads(zlib.decompress(packed[4:]).decode("utf-8"))
     assert decoded["format_version"] == 1
     stored = json.loads(decoded["containers"][0]["awg"]["last_config"])
+    assert decoded["description"] == "203.0.113.10 user phone"
     assert stored["config"].startswith("[Interface]")
+    assert stored["hostName"] == "203.0.113.10"
+    assert "description" not in stored
     assert decoded["containers"][0]["awg"]["Jc"] == "4"
     chunks = qr_chunk_payloads(packed)
     assert chunks
@@ -1500,6 +1511,10 @@ AllowedIPs = 10.8.1.1/32
     assert usable_client_host("203.0.113.10") == ""
     assert usable_client_host("168.222.192.214") == "168.222.192.214"
     assert usable_client_host("docs.bfslab.ru") == "docs.bfslab.ru"
+    assert amnezia_connection_name("docs.bfslab.ru", "phone", admin=False) == "docs.bfslab.ru user phone"
+    assert amnezia_connection_name("168.222.192.214", "phone", admin=False) == "168.222.192.214 user phone"
+    assert amnezia_connection_name("docs.bfslab.ru", "amadmdeadbeef", admin=True) == "docs.bfslab.ru admin amadmdeadbeef"
+    assert amnezia_connection_name("8.8.4.4", "  Office  Phone  ", admin=False) == "8.8.4.4 user Office Phone"
     _host_self_test()
     print("self-test ok")
 
@@ -1528,6 +1543,11 @@ def _host_self_test() -> None:
         assert domain_cover_host() == "docs.bfslab.ru"
         assert load_iface_endpoint() == "docs.bfslab.ru"
         assert admin_ssh_host() == "docs.bfslab.ru"
+        assert load_iface_endpoint() != "192.168.0.109"
+        assert (
+            amnezia_connection_name(load_iface_endpoint(), "phone", admin=False)
+            == "docs.bfslab.ru user phone"
+        )
         (tmp / "access.json").write_text(
             json.dumps({"public_ip": "168.222.192.214", "domain": ""}),
             encoding="utf-8",
@@ -1536,6 +1556,10 @@ def _host_self_test() -> None:
         assert domain_cover_host() == ""
         assert load_iface_endpoint() == "168.222.192.214"
         assert admin_ssh_host() == "168.222.192.214"
+        assert (
+            amnezia_connection_name(load_iface_endpoint(), "phone", admin=False)
+            == "168.222.192.214 user phone"
+        )
         (tmp / "access.json").write_text(json.dumps({"public_ip": "", "domain": ""}), encoding="utf-8")
         assert load_iface_endpoint() == ""
         assert admin_ssh_host() == ""
@@ -1576,6 +1600,11 @@ def _host_self_test() -> None:
         )
         assert load_iface_endpoint() == "8.8.4.4"
         assert admin_ssh_host() == "8.8.4.4"
+        assert load_iface_endpoint() != "192.168.0.109"
+        assert (
+            amnezia_connection_name(load_iface_endpoint(), "phone", admin=False)
+            == "8.8.4.4 user phone"
+        )
     finally:
         if old is None:
             os.environ.pop("AWG_WEBUI_CFG_DIR", None)
