@@ -1135,28 +1135,94 @@ def route_is_installed(dest: str, *, via: str = "", dev: str = "", table: str = 
     return route_show_matches(proc.stdout or "", dest, via=via, dev=dev)
 
 
-def bridge_ipv4_cidr(dev: str) -> str:
-    proc = run(["ip", "-4", "route", "show", "dev", dev], check=False)
-    for raw in (proc.stdout or "").splitlines():
-        parts = raw.split()
-        if not parts or "/" not in parts[0]:
-            continue
-        try:
-            net = ipaddress.ip_network(parts[0], strict=False)
-        except ValueError:
-            continue
-        if net.version == 4:
-            return str(net)
-    proc = run(["ip", "-4", "-o", "addr", "show", "dev", dev], check=False)
-    for raw in (proc.stdout or "").splitlines():
+def ipv4_network_text(value: str) -> str:
+    try:
+        net = ipaddress.ip_network(str(value or "").strip(), strict=False)
+    except ValueError:
+        return ""
+    if net.version != 4:
+        return ""
+    return str(net)
+
+
+def ipv4_networks_from_addr_show(addr_show: str) -> list[str]:
+    found: list[str] = []
+    for raw in (addr_show or "").splitlines():
         parts = raw.split()
         for idx, part in enumerate(parts):
-            if part == "inet" and idx + 1 < len(parts) and "/" in parts[idx + 1]:
-                try:
-                    return str(ipaddress.ip_network(parts[idx + 1], strict=False))
-                except ValueError:
-                    continue
+            if part != "inet" or idx + 1 >= len(parts):
+                continue
+            cidr = ipv4_network_text(parts[idx + 1])
+            if cidr and cidr not in found:
+                found.append(cidr)
+    return found
+
+
+def ipv4_connected_networks_from_route_show(route_show: str) -> list[str]:
+    """Connected bridge prefixes only. A WG return route is `via` and is not the container net."""
+    found: list[str] = []
+    for raw in (route_show or "").splitlines():
+        parts = raw.split()
+        if not parts or "via" in parts:
+            continue
+        cidr = ipv4_network_text(parts[0])
+        if cidr and cidr not in found:
+            found.append(cidr)
+    return found
+
+
+def select_container_network_cidr(
+    *,
+    candidates: list[str],
+    container_ip: str,
+    wg_subnet: str = "",
+) -> str:
+    """Pick the bridge network that contains the container address, never the WG client subnet."""
+    wg = ipv4_network_text(wg_subnet) if wg_subnet else ""
+    try:
+        host = ipaddress.ip_address(str(container_ip or "").strip())
+    except ValueError:
+        host = None
+    if host is None or host.version != 4:
+        return ""
+    for cidr in candidates:
+        net_text = ipv4_network_text(cidr)
+        if not net_text or net_text == wg:
+            continue
+        if host in ipaddress.ip_network(net_text):
+            return net_text
     return ""
+
+
+def container_network_cidr_from_bridge_state(
+    *,
+    route_show: str,
+    addr_show: str,
+    container_ip: str,
+    wg_subnet: str = "",
+    docker_cidr: str = "",
+) -> str:
+    candidates = ipv4_networks_from_addr_show(addr_show)
+    candidates.extend(ipv4_connected_networks_from_route_show(route_show))
+    docker_net = ipv4_network_text(docker_cidr)
+    if docker_net:
+        candidates.append(docker_net)
+    return select_container_network_cidr(
+        candidates=candidates,
+        container_ip=container_ip,
+        wg_subnet=wg_subnet,
+    )
+
+
+def bridge_ipv4_cidr(dev: str, *, container_ip: str = "", wg_subnet: str = "") -> str:
+    addr = run(["ip", "-4", "-o", "addr", "show", "dev", dev], check=False)
+    routes = run(["ip", "-4", "route", "show", "dev", dev], check=False)
+    return container_network_cidr_from_bridge_state(
+        route_show=routes.stdout or "",
+        addr_show=addr.stdout or "",
+        container_ip=container_ip,
+        wg_subnet=wg_subnet,
+    )
 
 
 def docker_network_ipv4_cidr(network: str = AMNEZIA_NET) -> str:
@@ -1178,8 +1244,17 @@ def docker_network_ipv4_cidr(network: str = AMNEZIA_NET) -> str:
     return ""
 
 
-def container_network_cidr(bridge: str) -> str:
-    return bridge_ipv4_cidr(bridge) or docker_network_ipv4_cidr()
+def container_network_cidr(bridge: str, *, container_ip: str = "", wg_subnet: str = "") -> str:
+    cidr = bridge_ipv4_cidr(bridge, container_ip=container_ip, wg_subnet=wg_subnet)
+    if cidr:
+        return cidr
+    return container_network_cidr_from_bridge_state(
+        route_show="",
+        addr_show="",
+        container_ip=container_ip,
+        wg_subnet=wg_subnet,
+        docker_cidr=docker_network_ipv4_cidr(),
+    )
 
 
 def plan_policy_table_local_routes(
@@ -1466,7 +1541,7 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
                 return fail("tunnel override requested but active tunnel is not UP")
             return fail("gateway tunnel mode requires active tunnel for common WG clients")
 
-    container_cidr = container_network_cidr(bridge)
+    container_cidr = container_network_cidr(bridge, container_ip=via_ip, wg_subnet=wg_subnet)
     if not container_cidr:
         return fail("cannot find Amnezia container network CIDR on " + bridge)
     table_plan = plan_policy_table_local_routes(
@@ -1603,6 +1678,43 @@ def self_test() -> None:
         ROUTE_EGRESS,
     )
     assert "202" in tables_eg and "203" in tables_eg
+    # After the WG return route is installed, amn0 lists 10.8.1.0/24 first.
+    # That prefix is not the container network. Container address is 172.29.172.2.
+    amn0_routes = (
+        "10.8.1.0/24 via 172.29.172.2 dev amn0\n"
+        "172.29.172.0/24 proto kernel scope link src 172.29.172.1 dev amn0\n"
+    )
+    amn0_addrs = "12: amn0    inet 172.29.172.1/24 brd 172.29.172.255 scope global amn0\n"
+    assert ipv4_network_text(amn0_routes.splitlines()[0].split()[0]) == "10.8.1.0/24"
+    container_cidr = container_network_cidr_from_bridge_state(
+        route_show=amn0_routes,
+        addr_show=amn0_addrs,
+        container_ip="172.29.172.2",
+        wg_subnet="10.8.1.0/24",
+    )
+    assert container_cidr == "172.29.172.0/24"
+    # Route show alone must still skip the WG return route when the address is absent.
+    assert (
+        container_network_cidr_from_bridge_state(
+            route_show=amn0_routes,
+            addr_show="",
+            container_ip="172.29.172.2",
+            wg_subnet="10.8.1.0/24",
+        )
+        == "172.29.172.0/24"
+    )
+    live_plan = plan_policy_table_local_routes(
+        tables=["202", "203"],
+        container_cidr=container_cidr,
+        bridge="amn0",
+        wg_subnet="10.8.1.0/24",
+        via_ip="172.29.172.2",
+    )
+    assert "172.29.172.0/24:amn0:202" in live_plan
+    assert "172.29.172.0/24:amn0:203" in live_plan
+    assert "10.8.1.0/24:amn0:202" not in live_plan
+    assert "10.8.1.0/24:amn0:203" not in live_plan
+    assert "10.8.1.0/24:172.29.172.2:amn0:202" in live_plan
     assert ROUTE_UI_LABELS[ROUTE_COMMON] == "Как на шлюзе"
     assert ROUTE_UI_LABELS[ROUTE_EGRESS] == "Через egress"
     assert ROUTE_UI_LABELS[ROUTE_TUNNEL] == "Через туннель"
