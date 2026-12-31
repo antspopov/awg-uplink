@@ -3532,6 +3532,45 @@ function initMtprotoPanel(state) {
     $("mtpConfigModalOverlay").classList.remove("hidden");
   });
 
+  async function confirmMtprotoWebSave(enabled, previousStartedAt) {
+    const deadline = Date.now() + 180000;
+    let sawThisSave = false;
+    while (Date.now() < deadline) {
+      await sleepMs(800);
+      let status = null;
+      let state = null;
+      try {
+        const statusRes = await fetch(`${basePath()}api/mtproto/web/status`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        const stateRes = await fetch(`${basePath()}api/mtproto/state`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (statusRes.status === 401 || stateRes.status === 401) {
+          redirectToWebUiLogin();
+          throw new Error("Unauthorized");
+        }
+        if (statusRes.ok) status = await statusRes.json();
+        if (stateRes.ok) state = await stateRes.json();
+      } catch (e) {
+        if (String(e?.message || "") === "Unauthorized") throw e;
+        continue;
+      }
+      const startedAt = Number(status && status.started_at) || 0;
+      if (startedAt > previousStartedAt) sawThisSave = true;
+      if (!sawThisSave) continue;
+      if (status && status.running) continue;
+      if (status && status.ok === false) {
+        throw new Error(String(status.error || "Не удалось переключить WEB-прокси"));
+      }
+      const webOn = Boolean(state && state.web && state.web.enabled);
+      if (status && status.ok && webOn === Boolean(enabled)) return;
+    }
+    throw new Error("Не удалось подтвердить сохранение WEB-прокси");
+  }
+
   const webToggle = $("mtpWebToggle");
   if (webToggle) {
     webToggle.addEventListener("change", async () => {
@@ -3582,9 +3621,25 @@ function initMtprotoPanel(state) {
           } catch (_) {}
         }
       })();
+      let previousStartedAt = 0;
+      try {
+        const before = await fetch(`${basePath()}api/mtproto/web/status`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+        if (before.ok) {
+          const st = await before.json();
+          previousStartedAt = Number(st && st.started_at) || 0;
+        }
+      } catch (_) {}
       try {
         await withBusyOverlay(mtpWebUiMessage, async () => {
-          await postJson("/api/mtproto/web", { enabled });
+          try {
+            await postJson("/api/mtproto/web", { enabled });
+          } catch (e) {
+            if (!isTransientFetchError(e)) throw e;
+            await confirmMtprotoWebSave(enabled, previousStartedAt);
+          }
         });
         toast(enabled ? "WEB-прокси включён." : "WEB-прокси выключен.", "ok", 2600);
       } catch (e) {

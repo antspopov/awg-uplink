@@ -1618,6 +1618,23 @@ def _mtproto_web_is_on(cfg_text: str) -> bool:
     return bool(_mtproto_web_section(cfg_text).get("enabled"))
 
 
+def _mtproto_web_save_is_noop(
+    enabled: bool,
+    *,
+    config_on: bool,
+    relay_active: bool,
+    site_enabled: bool,
+) -> bool:
+    """A re-save of the current WEB state must not rebuild nginx.
+
+    Re-running mtbuddy while WEB is already on restarts nginx and closes the
+    panel request on port 5000 before the success response is sent.
+    """
+    if enabled:
+        return bool(config_on and relay_active and site_enabled)
+    return not config_on
+
+
 def _mtproto_letsencrypt_pair(domain: str) -> tuple[str, str]:
     raw = str(domain or "").strip().strip(".")
     host = _mtproto_web_host(raw)
@@ -2200,6 +2217,8 @@ _MTPROTO_WEB_STATUS: dict = {
     "message": "",
     "ok": None,
     "error": "",
+    "started_at": 0,
+    "finished_at": 0,
 }
 
 
@@ -5822,6 +5841,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             message="Выключаем WEB-прокси…" if not enabled else "Включаем WEB-прокси…",
             ok=None,
             error="",
+            started_at=int(time.time()),
+            finished_at=0,
         )
         try:
             with _MTPROTO_WEB_LOCK:
@@ -5829,10 +5850,35 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         except Exception as ex:
             _mtproto_web_status_fail(str(ex))
             raise
-        _mtproto_web_status_update(running=False, phase="", message="", ok=True, error="")
+        _mtproto_web_status_update(
+            running=False,
+            phase="",
+            message="",
+            ok=True,
+            error="",
+            finished_at=int(time.time()),
+        )
         return result
 
+    def _mtproto_web_relay_active(self) -> bool:
+        return self._service_is_active("mtproto-web-relay.service") or self._service_is_active(
+            "mtproto-web-relay"
+        )
+
     def _op_mtproto_web_set_locked(self, enabled: bool, cfg_path: str, cfg_text: str) -> dict:
+        site_enabled = Path("/etc/nginx/sites-enabled/mtproto-web").exists()
+        if _mtproto_web_save_is_noop(
+            enabled,
+            config_on=_mtproto_web_is_on(cfg_text),
+            relay_active=self._mtproto_web_relay_active(),
+            site_enabled=site_enabled,
+        ):
+            if enabled:
+                _mtproto_web_status_update(phase="panel", message="Проверяем обложку сайта…")
+                _patch_mtproto_web_vhost_for_panel(cfg_text)
+                domain = _mtproto_web_host(str(_mtproto_web_section(cfg_text).get("domain") or ""))
+                return {"ok": True, "enabled": True, "domain": domain, "unchanged": True}
+            return {"ok": True, "enabled": False, "unchanged": True}
         if not enabled:
             _mtproto_web_status_update(phase="stop", message="Останавливаем WEB-прокси…")
             rc, out = self._run_mtbuddy(["setup", "web", "--remove"], 120)
@@ -7306,6 +7352,24 @@ def self_test() -> None:
                 "web",
                 {"enabled": "true", "only": "false", "domain": '"docs.example.test"'},
             )
+            assert _mtproto_web_save_is_noop(
+                True, config_on=True, relay_active=True, site_enabled=True
+            )
+            assert not _mtproto_web_save_is_noop(
+                True, config_on=True, relay_active=False, site_enabled=True
+            )
+            assert _mtproto_web_save_is_noop(
+                False, config_on=False, relay_active=False, site_enabled=False
+            )
+            assert not _mtproto_web_save_is_noop(
+                False, config_on=True, relay_active=True, site_enabled=True
+            )
+            web_save_src = Path(__file__).read_text(encoding="utf-8")
+            web_save_fn = web_save_src.split("def _op_mtproto_web_set_locked", 1)[1].split(
+                "def _unit_state", 1
+            )[0]
+            assert "_mtproto_web_save_is_noop(" in web_save_fn
+            assert "unchanged" in web_save_fn
             assert _mtproto_web_is_on(staged)
             assert _mtproto_web_section(staged).get("only") is False
             kept = _upsert_mtproto_censorship_cfg(staged, "docs.example.test", 8443)
@@ -7419,6 +7483,9 @@ def self_test() -> None:
             assert '{ value: "tunnel", label: "Через туннель" }' in app_src
             assert '{ value: "geo", label: "Геомаршрутизация" }' in app_src
             assert "переключите исходящий на «Через egress»" in app_src
+            assert "confirmMtprotoWebSave" in app_src
+            assert "previousStartedAt" in app_src
+            assert "started_at" in app_src
     finally:
         for key, value in saved_env.items():
             if value is None:
