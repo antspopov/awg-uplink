@@ -5337,6 +5337,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             rc, out, err = _run(["bash", script], timeout=900.0)
             log_text = ((out or "") + ("\n" + err if err else "")).strip()
             # Install logs must not include private keys; the script never prints them.
+            if rc == 0:
+                try:
+                    # Fresh containers do not masquerade 10.8.1.0/24. The host path
+                    # has to be applied as soon as the VPN container exists.
+                    self._apply_iface_routing()
+                except Exception as ex:
+                    rc = 1
+                    err = f"AmneziaVPN установлен, но маршрут клиентов не применился: {ex}"
             self._set_amnezia_install_status(
                 running=False,
                 finished_at=int(time.time()),
@@ -6848,6 +6856,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             rc, payload = _run_amnezia_clients(["create", "--container", container, "--name", name], timeout=40.0)
             if rc != 0 or not payload.get("ok"):
                 return self._send_text(400, str(payload.get("error") or "Не удалось создать пользователя."))
+            try:
+                self._apply_amnezia_user_route_runtime()
+            except Exception as ex:
+                payload["routing_apply_error"] = str(ex)
             return self._send_json(200, payload)
 
         if sp == "/api/amnezia/users/rename":
@@ -7466,6 +7478,15 @@ def self_test() -> None:
             assert Path(cr_script).is_file()
             cr_rc, cr_out, _ = _run(["python3", cr_script, "self-test"], timeout=45.0)
             assert cr_rc == 0 and "self-test ok" in (cr_out or "")
+            server_src = Path(__file__).read_text(encoding="utf-8")
+            create_fn = server_src.split('if sp == "/api/amnezia/users/create":', 1)[1].split(
+                'if sp == "/api/amnezia/users/rename":', 1
+            )[0]
+            assert "_apply_amnezia_user_route_runtime()" in create_fn
+            install_fn = server_src.split("def _run_amnezia_install_worker", 1)[1].split(
+                "def _mtproto_install_status", 1
+            )[0]
+            assert "_apply_iface_routing()" in install_fn
 
             webui_dir = Path(__file__).resolve().parent
             admin_src = (webui_dir / "admin.html").read_text(encoding="utf-8")

@@ -46,6 +46,7 @@ IFACE_APPLY_STATE = Path("/run/awg-webui-ifaces.state")
 DEFAULT_WG_SUBNET = "10.8.1.0/24"
 AMNEZIA_NET = "amnezia-dns-net"
 AMNEZIA_BRIDGE = "amn0"
+AMNEZIA_VPN_CONTAINERS = ("amnezia-awg2", "amnezia-awg")
 STATE_FILE = Path("/run/awg-amnezia-client-routing.state")
 POLICY_SNAPSHOT = Path("/run/awg-amnezia-client-routing.policy.json")
 
@@ -538,6 +539,18 @@ def collapsed_inspect_template_from_fstring(network: str = AMNEZIA_NET) -> str:
     """The broken form produced by an f-string: single braces, so inspect prints this text."""
     net = str(network or AMNEZIA_NET).strip() or AMNEZIA_NET
     return f'{{(index .NetworkSettings.Networks "{net}").IPAddress}}'
+
+
+def running_amnezia_vpn_containers() -> set[str]:
+    """VPN containers that can carry «Как на шлюзе» clients after a fresh install."""
+    if not shutil.which("docker"):
+        return set()
+    found: set[str] = set()
+    for name in AMNEZIA_VPN_CONTAINERS:
+        proc = run(["docker", "inspect", "-f", "{{.State.Running}}", name], check=False)
+        if proc.returncode == 0 and (proc.stdout or "").strip().lower() == "true":
+            found.add(name)
+    return found
 
 
 def container_ipv4_on_network(container: str, network: str = AMNEZIA_NET) -> str:
@@ -1471,7 +1484,10 @@ def policy_tables_for_local_routes(
     # Without the WG return route there, the SYN-ACK leaves ens8 and never
     # reaches the Amnezia container.
     ingress_table = split_ingress_reply_table(env)
-    if ingress_table and (policy.overrides or tables) and ingress_table not in tables:
+    # Common-only clients also reach the gateway public address. After DNAT the
+    # reply is sourced from ingress and looks up table 201, so that table needs
+    # the WG return route even when nobody has a per-client override.
+    if ingress_table and ingress_table not in tables:
         tables.append(ingress_table)
     return tables
 
@@ -1683,9 +1699,12 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     if os.geteuid() != 0:
         return True, "skip kernel (not root)"
     teardown_saved()
-    if not policy.overrides:
+    containers = {item.container for item in policy.overrides}
+    if not containers:
+        containers = running_amnezia_vpn_containers()
+    if not containers:
         write_policy_snapshot(policy)
-        return True, "no per-client overrides"
+        return True, "no Amnezia VPN container"
 
     iface_state = load_iface_apply_state()
     try:
@@ -1702,7 +1721,6 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     except ValueError as ex:
         return False, str(ex)
 
-    containers = {item.container for item in policy.overrides}
     wg_subnet = wg_subnet_from_env(env)
     ip_rules: list[str] = []
     snat_rules: list[str] = []
@@ -1834,7 +1852,9 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         encoding="utf-8",
     )
     write_policy_snapshot(policy)
-    return True, f"applied {len(policy.overrides)} client override(s) (docker from-rules prio {dock_prio})"
+    if policy.overrides:
+        return True, f"applied {len(policy.overrides)} client override(s) (docker from-rules prio {dock_prio})"
+    return True, "applied common Amnezia host path"
 
 
 def load_iface_json() -> dict:
@@ -1925,6 +1945,13 @@ def self_test() -> None:
     )
     assert "201" in tables_split and "202" in tables_split and "203" in tables_split
     assert split_ingress_reply_table({"INGRESS_ENABLED": "0", "INGRESS_IP": "192.168.0.84"}) == ""
+    tables_common = policy_tables_for_local_routes(
+        build_routing_policy([], ROUTE_GEO),
+        split_env,
+        ROUTE_EGRESS,
+    )
+    assert tables_common == ["201"]
+    assert AMNEZIA_VPN_CONTAINERS == ("amnezia-awg2", "amnezia-awg")
     # Table 201 without the WG return route sends an ingress-sourced reply out ens8.
     # That is the live failure: SYN-ACK left ens8 and did not return on amn0.
     missing_return = ["172.29.172.0/24:amn0:201", "172.29.172.0/24:amn0:202"]

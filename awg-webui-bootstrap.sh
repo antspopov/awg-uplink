@@ -194,6 +194,15 @@ post_update_refresh_services() {
   fi
   install_awg_webui_ifaces_networkd_hook
   install_amnezia_vpn_stack
+  reapply_iface_routing_after_amnezia
+}
+
+# Amnezia may appear after the first iface apply. Common clients need the host
+# return route and SNAT as soon as the VPN container exists.
+reapply_iface_routing_after_amnezia() {
+  if systemctl cat "$IFACE_SERVICE" &>/dev/null; then
+    systemctl restart "$IFACE_SERVICE" 2>/dev/null || log "restart $IFACE_SERVICE: пропуск"
+  fi
 }
 
 # Existing amnezia-awg / amnezia-awg2 / amnezia-dns containers stay untouched.
@@ -1136,6 +1145,7 @@ log "Installing ntfy push notifications..."
 AWG_WEBUI_CFG_DIR="$CFG_DIR" bash /usr/local/sbin/awg-ntfy-install.sh || log "warning: awg-ntfy-install failed (push notifications unavailable)"
 
 install_amnezia_vpn_stack
+reapply_iface_routing_after_amnezia
 
 log "Bootstrap completed."
 print_final_summary
