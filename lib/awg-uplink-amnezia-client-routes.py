@@ -1441,6 +1441,16 @@ def plan_policy_table_local_routes(
     return specs
 
 
+def split_ingress_reply_table(env: dict[str, str]) -> str:
+    """Table used by replies sourced from a split ingress address."""
+    ingress_on = str(env.get("INGRESS_ENABLED") or "0").strip() == "1"
+    ingress_ip = normalize_ipv4_host(str(env.get("INGRESS_IP") or ""))
+    egress_ip = normalize_ipv4_host(str(env.get("EGRESS_IP") or ""))
+    if not ingress_on or not ingress_ip or ingress_ip == egress_ip:
+        return ""
+    return str(env.get("INGRESS_TABLE") or "201").strip() or "201"
+
+
 def policy_tables_for_local_routes(
     policy: RoutingPolicy,
     env: dict[str, str],
@@ -1456,7 +1466,44 @@ def policy_tables_for_local_routes(
         for table in (str(env.get("EGRESS_TABLE") or "202"), str(env.get("TUN_TABLE") or "203")):
             if table not in tables:
                 tables.append(table)
+    # DNAT of a gateway public address lands on the local ingress IP. Replies
+    # from that address look up table 201, whose default is the ingress NIC.
+    # Without the WG return route there, the SYN-ACK leaves ens8 and never
+    # reaches the Amnezia container.
+    ingress_table = split_ingress_reply_table(env)
+    if ingress_table and (policy.overrides or tables) and ingress_table not in tables:
+        tables.append(ingress_table)
     return tables
+
+
+def reply_dev_from_policy_table(
+    dest: str,
+    *,
+    table: str,
+    table_routes: list[str],
+    default_dev: str,
+) -> str:
+    """Device a local reply uses when its source address selects this table.
+
+    A via-route for the WG subnet returns the container bridge. A table that
+    only has the ingress default sends the reply out that default device.
+    """
+    host = normalize_ipv4_host(dest)
+    table = str(table or "").strip()
+    if not host or not table:
+        return default_dev
+    for spec in table_routes:
+        parts = spec.split(":")
+        if len(parts) != 4 or parts[3] != table:
+            continue
+        cidr, _via, dev, _table = parts
+        try:
+            network = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            continue
+        if ipaddress.ip_address(host) in network and dev:
+            return dev
+    return default_dev
 
 
 def ensure_host_wg_subnet_route(wg_subnet: str, via_ip: str, dev: str, table: str = "") -> str:
@@ -1860,6 +1907,64 @@ def self_test() -> None:
         ROUTE_EGRESS,
     )
     assert "202" in tables_eg and "203" in tables_eg
+    split_env = {
+        "EGRESS_TABLE": "202",
+        "TUN_TABLE": "203",
+        "INGRESS_TABLE": "201",
+        "INGRESS_ENABLED": "1",
+        "INGRESS_IP": "192.168.0.84",
+        "EGRESS_IP": "192.168.0.109",
+    }
+    tables_split = policy_tables_for_local_routes(
+        build_routing_policy(
+            [ClientOverride("amnezia-awg2", "PUB", "10.8.1.2", ROUTE_TUNNEL)],
+            ROUTE_GEO,
+        ),
+        split_env,
+        ROUTE_TUNNEL,
+    )
+    assert "201" in tables_split and "202" in tables_split and "203" in tables_split
+    assert split_ingress_reply_table({"INGRESS_ENABLED": "0", "INGRESS_IP": "192.168.0.84"}) == ""
+    # Table 201 without the WG return route sends an ingress-sourced reply out ens8.
+    # That is the live failure: SYN-ACK left ens8 and did not return on amn0.
+    missing_return = ["172.29.172.0/24:amn0:201", "172.29.172.0/24:amn0:202"]
+    assert (
+        reply_dev_from_policy_table(
+            "10.8.1.2",
+            table="201",
+            table_routes=missing_return,
+            default_dev="ens8",
+        )
+        == "ens8"
+    )
+    reply_plan = plan_policy_table_local_routes(
+        tables=tables_split,
+        container_cidr="172.29.172.0/24",
+        bridge="amn0",
+        wg_subnet="10.8.1.0/24",
+        via_ip="172.29.172.2",
+    )
+    assert "10.8.1.0/24:172.29.172.2:amn0:201" in reply_plan
+    assert "172.29.172.0/24:amn0:201" in reply_plan
+    assert (
+        reply_dev_from_policy_table(
+            "10.8.1.2",
+            table="201",
+            table_routes=reply_plan,
+            default_dev="ens8",
+        )
+        == "amn0"
+    )
+    # Ordinary internet destinations are not in the WG return route.
+    assert (
+        reply_dev_from_policy_table(
+            "1.1.1.1",
+            table="201",
+            table_routes=reply_plan,
+            default_dev="ens8",
+        )
+        == "ens8"
+    )
     # After the WG return route is installed, amn0 lists 10.8.1.0/24 first.
     # That prefix is not the container network. Container address is 172.29.172.2.
     amn0_routes = (
