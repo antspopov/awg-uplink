@@ -510,6 +510,7 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
         common_wg_snat=str(data.get("COMMON_WG_SNAT") or ""),
         common_ip_rule=str(data.get("COMMON_WG_IP_RULE") or "").strip(),
         wg_route=str(data.get("WG_SUBNET_ROUTE") or ""),
+        policy_table_routes=[item for item in (data.get("POLICY_TABLE_ROUTES") or "").split() if item],
     )
     wg_for_masq = str(data.get("WG_SUBNET_FOR_MASQ") or DEFAULT_WG_SUBNET).strip()
     for container in [c for c in str(data.get("MASQUERADE_CONTAINERS") or "").split() if c]:
@@ -525,10 +526,22 @@ def wg_subnet_from_env(env: dict[str, str]) -> str:
         return DEFAULT_WG_SUBNET
 
 
+def container_network_inspect_template(network: str = AMNEZIA_NET) -> str:
+    """Go template for docker inspect -f. Must keep {{ }}; an f-string would collapse them."""
+    net = str(network or AMNEZIA_NET).strip() or AMNEZIA_NET
+    return '{{(index .NetworkSettings.Networks "' + net + '").IPAddress}}'
+
+
+def collapsed_inspect_template_from_fstring(network: str = AMNEZIA_NET) -> str:
+    """The broken form produced by an f-string: single braces, so inspect prints this text."""
+    net = str(network or AMNEZIA_NET).strip() or AMNEZIA_NET
+    return f'{{(index .NetworkSettings.Networks "{net}").IPAddress}}'
+
+
 def container_ipv4_on_network(container: str, network: str = AMNEZIA_NET) -> str:
     if not shutil.which("docker"):
         return ""
-    tmpl = f'{{(index .NetworkSettings.Networks "{network}").IPAddress}}'
+    tmpl = container_network_inspect_template(network)
     proc = run(["docker", "inspect", "-f", tmpl, container], check=False)
     if proc.returncode != 0:
         return ""
@@ -941,6 +954,20 @@ def teardown_wg_subnet_route(wg_route: str) -> None:
         run(["ip", "-4", "route", "del", parts[0], "via", parts[1], "dev", parts[2]], check=False)
 
 
+def teardown_policy_table_routes(specs: list[str]) -> None:
+    for spec in specs:
+        parts = spec.split(":")
+        if len(parts) == 3:
+            cidr, dev, table = parts
+            run(["ip", "-4", "route", "del", cidr, "dev", dev, "table", table], check=False)
+        elif len(parts) == 4:
+            cidr, via, dev, table = parts
+            run(
+                ["ip", "-4", "route", "del", cidr, "via", via, "dev", dev, "table", table],
+                check=False,
+            )
+
+
 def teardown_client_override_kernel(
     *,
     ip_rules: list[str],
@@ -948,12 +975,14 @@ def teardown_client_override_kernel(
     common_wg_snat: str,
     common_ip_rule: str,
     wg_route: str,
+    policy_table_routes: list[str] | None = None,
 ) -> None:
     teardown_client_override_ip_rules(ip_rules)
     teardown_client_override_snat(snat_rules)
     teardown_common_wg_snat(common_wg_snat)
     teardown_common_wg_ip_rule(common_ip_rule)
     teardown_wg_subnet_route(wg_route)
+    teardown_policy_table_routes(policy_table_routes or [])
 
 
 def rollback_failed_apply(
@@ -965,6 +994,7 @@ def rollback_failed_apply(
     common_wg_snat_specs: list[str],
     common_ip_rule: str,
     wg_route: str,
+    policy_table_routes: list[str] | None = None,
 ) -> None:
     teardown_client_override_kernel(
         ip_rules=ip_rules,
@@ -972,6 +1002,7 @@ def rollback_failed_apply(
         common_wg_snat=" ".join(common_wg_snat_specs),
         common_ip_rule=common_ip_rule,
         wg_route=wg_route,
+        policy_table_routes=policy_table_routes,
     )
     for name in sorted(containers):
         restore_container_wg_masquerade(name, wg_subnet)
@@ -1079,22 +1110,172 @@ def teardown_common_wg_snat(specs: str) -> None:
                     break
 
 
-def ensure_host_wg_subnet_route(wg_subnet: str, via_ip: str, dev: str) -> str:
+def route_show_matches(show_text: str, dest: str, *, via: str = "", dev: str = "") -> bool:
+    dest_host = dest.split("/", 1)[0]
+    for raw in (show_text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        first = line.split()[0]
+        if first not in (dest, dest_host):
+            continue
+        if via and f"via {via}" not in line:
+            continue
+        if dev and f"dev {dev}" not in line:
+            continue
+        return True
+    return False
+
+
+def route_is_installed(dest: str, *, via: str = "", dev: str = "", table: str = "") -> bool:
+    cmd = ["ip", "-4", "route", "show", dest]
+    if table:
+        cmd.extend(["table", table])
+    proc = run(cmd, check=False)
+    return route_show_matches(proc.stdout or "", dest, via=via, dev=dev)
+
+
+def bridge_ipv4_cidr(dev: str) -> str:
+    proc = run(["ip", "-4", "route", "show", "dev", dev], check=False)
+    for raw in (proc.stdout or "").splitlines():
+        parts = raw.split()
+        if not parts or "/" not in parts[0]:
+            continue
+        try:
+            net = ipaddress.ip_network(parts[0], strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            return str(net)
+    proc = run(["ip", "-4", "-o", "addr", "show", "dev", dev], check=False)
+    for raw in (proc.stdout or "").splitlines():
+        parts = raw.split()
+        for idx, part in enumerate(parts):
+            if part == "inet" and idx + 1 < len(parts) and "/" in parts[idx + 1]:
+                try:
+                    return str(ipaddress.ip_network(parts[idx + 1], strict=False))
+                except ValueError:
+                    continue
+    return ""
+
+
+def docker_network_ipv4_cidr(network: str = AMNEZIA_NET) -> str:
+    if not shutil.which("docker"):
+        return ""
+    proc = run(
+        ["docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}", network],
+        check=False,
+    )
+    if proc.returncode != 0:
+        return ""
+    for token in (proc.stdout or "").split():
+        try:
+            net = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        if net.version == 4:
+            return str(net)
+    return ""
+
+
+def container_network_cidr(bridge: str) -> str:
+    return bridge_ipv4_cidr(bridge) or docker_network_ipv4_cidr()
+
+
+def plan_policy_table_local_routes(
+    *,
+    tables: list[str],
+    container_cidr: str,
+    bridge: str,
+    wg_subnet: str,
+    via_ip: str,
+) -> list[str]:
+    """Routes that keep AmneziaDNS and the WG subnet on amn0 inside override tables."""
+    specs: list[str] = []
+    seen: set[str] = set()
+    for table in tables:
+        table = str(table or "").strip()
+        if not table or table in seen:
+            continue
+        seen.add(table)
+        if container_cidr and bridge:
+            specs.append(f"{container_cidr}:{bridge}:{table}")
+        if wg_subnet and via_ip and bridge:
+            specs.append(f"{wg_subnet}:{via_ip}:{bridge}:{table}")
+    return specs
+
+
+def policy_tables_for_local_routes(
+    policy: RoutingPolicy,
+    env: dict[str, str],
+    kernel_mode_common: str,
+) -> list[str]:
+    tables: list[str] = []
+    if policy.egress_rule_hosts:
+        tables.append(str(env.get("EGRESS_TABLE") or "202"))
+    if policy.tunnel_rule_hosts or kernel_mode_common == ROUTE_TUNNEL:
+        tables.append(str(env.get("TUN_TABLE") or "203"))
+    # Override /32 lookups use 202/203 even when the live gateway is georouting.
+    if policy.egress_rule_hosts or policy.tunnel_rule_hosts:
+        for table in (str(env.get("EGRESS_TABLE") or "202"), str(env.get("TUN_TABLE") or "203")):
+            if table not in tables:
+                tables.append(table)
+    return tables
+
+
+def ensure_host_wg_subnet_route(wg_subnet: str, via_ip: str, dev: str, table: str = "") -> str:
     """Route WG clients on the host so forwarded packets keep 10.8.1.x sources."""
     if not via_ip or not dev or os.geteuid() != 0:
         return ""
-    run(["ip", "-4", "route", "replace", wg_subnet, "via", via_ip, "dev", dev], check=False)
+    cmd = ["ip", "-4", "route", "replace", wg_subnet, "via", via_ip, "dev", dev]
+    if table:
+        cmd.extend(["table", table])
+    proc = run(cmd, check=False)
+    if proc.returncode != 0:
+        return ""
+    if not route_is_installed(wg_subnet, via=via_ip, dev=dev, table=table):
+        return ""
+    if table:
+        return f"{wg_subnet}:{via_ip}:{dev}:{table}"
     return f"{wg_subnet}:{via_ip}:{dev}"
 
 
-def ensure_wg_source_visible(containers: set[str], env: dict[str, str]) -> None:
-    wg_subnet = wg_subnet_from_env(env)
-    bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
+def ensure_connected_table_route(cidr: str, dev: str, table: str) -> str:
+    if not cidr or not dev or not table or os.geteuid() != 0:
+        return ""
+    proc = run(["ip", "-4", "route", "replace", cidr, "dev", dev, "table", table], check=False)
+    if proc.returncode != 0:
+        return ""
+    if not route_is_installed(cidr, dev=dev, table=table):
+        return ""
+    return f"{cidr}:{dev}:{table}"
+
+
+def ensure_policy_table_local_routes(specs: list[str]) -> tuple[list[str], str]:
+    installed: list[str] = []
+    for spec in specs:
+        parts = spec.split(":")
+        got = ""
+        if len(parts) == 3:
+            got = ensure_connected_table_route(parts[0], parts[1], parts[2])
+        elif len(parts) == 4:
+            got = ensure_host_wg_subnet_route(parts[0], parts[1], parts[2], table=parts[3])
+        if not got:
+            return installed, f"cannot install policy table route {spec}"
+        installed.append(got)
+    return installed, ""
+
+
+def resolve_container_vias(containers: set[str]) -> tuple[dict[str, str], str]:
+    vias: dict[str, str] = {}
     for name in sorted(containers):
-        strip_container_wg_masquerade(name, wg_subnet)
         via = container_ipv4_on_network(name)
-        if via:
-            ensure_host_wg_subnet_route(wg_subnet, via, bridge)
+        if not via:
+            return {}, f"container {name} has no IPv4 on {AMNEZIA_NET}"
+        vias[name] = via
+    if not vias:
+        return {}, "no Amnezia container address for WG return route"
+    return vias, ""
 
 
 def _iptables_snat_insert(host: str, snat_ip: str, oif: str, kind: str, ingress_ip: str = "") -> None:
@@ -1245,6 +1426,7 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     common_wg_snat_specs: list[str] = []
     common_ip_rule = ""
     wg_route = ""
+    policy_table_routes: list[str] = []
 
     def fail(msg: str) -> tuple[bool, str]:
         rollback_failed_apply(
@@ -1255,16 +1437,21 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
             common_wg_snat_specs=common_wg_snat_specs,
             common_ip_rule=common_ip_rule,
             wg_route=wg_route,
+            policy_table_routes=policy_table_routes,
         )
         return False, msg
 
-    ensure_wg_source_visible(containers, env)
+    vias, via_err = resolve_container_vias(containers)
+    if via_err:
+        return fail(via_err)
+
     bridge = str(env.get("DOCKER_MARK_IN") or AMNEZIA_BRIDGE).strip() or AMNEZIA_BRIDGE
-    for name in containers:
-        via = container_ipv4_on_network(name)
-        if via:
-            wg_route = ensure_host_wg_subnet_route(wg_subnet, via, bridge)
-            break
+    via_ip = next(iter(vias.values()))
+    for name in sorted(containers):
+        strip_container_wg_masquerade(name, wg_subnet)
+    wg_route = ensure_host_wg_subnet_route(wg_subnet, via_ip, bridge)
+    if not wg_route:
+        return fail("cannot install WG subnet return route via container on " + bridge)
 
     egress_table = env.get("EGRESS_TABLE", "202")
     tun_table = env.get("TUN_TABLE", "203")
@@ -1278,6 +1465,20 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
             if policy.tunnel_rule_hosts:
                 return fail("tunnel override requested but active tunnel is not UP")
             return fail("gateway tunnel mode requires active tunnel for common WG clients")
+
+    container_cidr = container_network_cidr(bridge)
+    if not container_cidr:
+        return fail("cannot find Amnezia container network CIDR on " + bridge)
+    table_plan = plan_policy_table_local_routes(
+        tables=policy_tables_for_local_routes(policy, env, kernel_mode_common),
+        container_cidr=container_cidr,
+        bridge=bridge,
+        wg_subnet=wg_subnet,
+        via_ip=via_ip,
+    )
+    policy_table_routes, table_err = ensure_policy_table_local_routes(table_plan)
+    if table_err:
+        return fail(table_err)
 
     for (host, table), prio in zip(rule_hosts, prios, strict=True):
         run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
@@ -1315,6 +1516,8 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         + " ".join(snat_rules)
         + "\nWG_SUBNET_ROUTE="
         + wg_route
+        + "\nPOLICY_TABLE_ROUTES="
+        + " ".join(policy_table_routes)
         + "\nCOMMON_WG_SNAT="
         + " ".join(common_wg_snat_specs)
         + "\nCOMMON_WG_IP_RULE="
@@ -1364,6 +1567,42 @@ def cmd_remove(_: argparse.Namespace) -> int:
 def self_test() -> None:
     assert normalize_route("GEO") == ROUTE_GEO
     assert normalize_route("") == ROUTE_COMMON
+    inspect_tmpl = container_network_inspect_template("amnezia-dns-net")
+    assert inspect_tmpl == '{{(index .NetworkSettings.Networks "amnezia-dns-net").IPAddress}}'
+    assert inspect_tmpl.startswith("{{") and inspect_tmpl.endswith("}}")
+    broken_tmpl = collapsed_inspect_template_from_fstring("amnezia-dns-net")
+    assert broken_tmpl == '{(index .NetworkSettings.Networks "amnezia-dns-net").IPAddress}'
+    assert inspect_tmpl != broken_tmpl
+    # The collapsed template is what docker printed on the gateway; it is not an IPv4.
+    assert normalize_client_host(broken_tmpl) == ""
+    assert normalize_client_host("172.29.172.2") == "172.29.172.2"
+    assert not route_show_matches("", "10.8.1.0/24", via="172.29.172.2", dev="amn0")
+    assert route_show_matches(
+        "10.8.1.0/24 via 172.29.172.2 dev amn0\n",
+        "10.8.1.0/24",
+        via="172.29.172.2",
+        dev="amn0",
+    )
+    local_plan = plan_policy_table_local_routes(
+        tables=["202", "203"],
+        container_cidr="172.29.172.0/24",
+        bridge="amn0",
+        wg_subnet="10.8.1.0/24",
+        via_ip="172.29.172.2",
+    )
+    assert "172.29.172.0/24:amn0:202" in local_plan
+    assert "172.29.172.0/24:amn0:203" in local_plan
+    assert "10.8.1.0/24:172.29.172.2:amn0:202" in local_plan
+    assert "10.8.1.0/24:172.29.172.2:amn0:203" in local_plan
+    tables_eg = policy_tables_for_local_routes(
+        build_routing_policy(
+            [ClientOverride("amnezia-awg2", "PUB", "10.8.1.2", ROUTE_EGRESS)],
+            ROUTE_EGRESS,
+        ),
+        {"EGRESS_TABLE": "202", "TUN_TABLE": "203"},
+        ROUTE_EGRESS,
+    )
+    assert "202" in tables_eg and "203" in tables_eg
     assert ROUTE_UI_LABELS[ROUTE_COMMON] == "Как на шлюзе"
     assert ROUTE_UI_LABELS[ROUTE_EGRESS] == "Через egress"
     assert ROUTE_UI_LABELS[ROUTE_TUNNEL] == "Через туннель"

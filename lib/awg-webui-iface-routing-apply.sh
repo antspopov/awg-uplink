@@ -1055,6 +1055,7 @@ apply_cfg() {
     if [[ -n "$client_py" ]]; then
       if ! python3 "$client_py" apply; then
         log "per-client Amnezia routing apply failed"
+        exit 1
       fi
     fi
   fi
