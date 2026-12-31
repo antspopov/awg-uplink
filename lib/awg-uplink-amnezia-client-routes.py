@@ -25,9 +25,9 @@ ROUTE_GEO = "geo"
 VALID_ROUTES = frozenset({ROUTE_COMMON, ROUTE_EGRESS, ROUTE_TUNNEL, ROUTE_GEO})
 
 ROUTE_UI_LABELS: dict[str, str] = {
-    ROUTE_COMMON: "Общий (директ)",
-    ROUTE_EGRESS: "В egress",
-    ROUTE_TUNNEL: "В туннель",
+    ROUTE_COMMON: "Как на шлюзе",
+    ROUTE_EGRESS: "Через egress",
+    ROUTE_TUNNEL: "Через туннель",
     ROUTE_GEO: "Геомаршрутизация",
 }
 
@@ -310,7 +310,7 @@ def global_route_mode(env: dict[str, str], iface_json: dict | None = None) -> st
 
 
 def effective_common_kernel_mode(env: dict[str, str], global_mode: str) -> str:
-    """Kernel path for «Общий (директ)»: mirrors docker bridge under georouting (ROUTE_MODE in env)."""
+    """Kernel path for «Как на шлюзе»: mirrors docker bridge under georouting (ROUTE_MODE in env)."""
     if global_mode == ROUTE_GEO:
         base = str(env.get("ROUTE_MODE") or "egress").strip().lower()
         return ROUTE_TUNNEL if base == "tunnel" else ROUTE_EGRESS
@@ -601,7 +601,7 @@ def strip_container_wg_masquerade(container: str, wg_subnet: str) -> None:
 
 
 def plan_common_wg_egress_snat(env: dict[str, str], wg_subnet: str) -> dict[str, str] | None:
-    """Host SNAT for «Общий (директ)» users after container MASQUERADE is removed."""
+    """Host SNAT for «Как на шлюзе» users after container MASQUERADE is removed."""
     eip = str(env.get("EGRESS_IP") or "").strip()
     oif = str(env.get("EGRESS_DEV") or "").strip()
     if not eip or not oif or not wg_subnet:
@@ -800,7 +800,7 @@ def apply_common_wg_host_policy(
     tunnel_src: str,
     tunnel_iface: str,
 ) -> tuple[list[str], str]:
-    """Host policy for «Общий (директ)»; per-/32 override SNAT stays at chain head (-I)."""
+    """Host policy for «Как на шлюзе»; per-/32 override SNAT stays at chain head (-I)."""
     specs: list[str] = []
     kernel_mode = effective_common_kernel_mode(env, global_mode)
     common_ip_rule = ""
@@ -1364,7 +1364,10 @@ def cmd_remove(_: argparse.Namespace) -> int:
 def self_test() -> None:
     assert normalize_route("GEO") == ROUTE_GEO
     assert normalize_route("") == ROUTE_COMMON
-    assert ROUTE_UI_LABELS[ROUTE_COMMON] == "Общий (директ)"
+    assert ROUTE_UI_LABELS[ROUTE_COMMON] == "Как на шлюзе"
+    assert ROUTE_UI_LABELS[ROUTE_EGRESS] == "Через egress"
+    assert ROUTE_UI_LABELS[ROUTE_TUNNEL] == "Через туннель"
+    assert ROUTE_UI_LABELS[ROUTE_GEO] == "Геомаршрутизация"
 
     overrides = [
         ClientOverride("amnezia-awg2", "PUB", "10.8.1.2", ROUTE_EGRESS),
@@ -1399,7 +1402,7 @@ def self_test() -> None:
         doc = load_routes_doc()
         assert doc["routes"]["amnezia-awg2:BBB"]["address"] == "10.8.1.7"
         enrich_users_with_routes(status)
-        assert status["containers"][0]["users"][0]["route_label"] == "В egress"
+        assert status["containers"][0]["users"][0]["route_label"] == "Через egress"
 
     import importlib.util
 

@@ -564,9 +564,9 @@ let amneziaUserModalMode = "create";
 let amneziaRenameTarget = null;
 let amneziaStateCache = null;
 const AMNEZIA_ROUTE_OPTIONS = [
-  { value: "common", label: "Общий (директ)" },
-  { value: "egress", label: "В egress" },
-  { value: "tunnel", label: "В туннель" },
+  { value: "common", label: "Как на шлюзе" },
+  { value: "egress", label: "Через egress" },
+  { value: "tunnel", label: "Через туннель" },
   { value: "geo", label: "Геомаршрутизация" },
 ];
 
@@ -2834,7 +2834,7 @@ async function refreshMtprotoState(state) {
         setStatusById(
           "mtpOutboundStatus",
           "dot--bad",
-          "Туннельный интерфейс не работает — проверьте туннели или переключите исходящий на Egress"
+          "Туннельный интерфейс не работает — проверьте туннели или переключите исходящий на «Через egress»"
         );
       } else if (outboundMode === "tunnel" && state.tunnelUp) {
         setStatusById("mtpOutboundStatus", "dot--ok", "Туннельный интерфейс активен");

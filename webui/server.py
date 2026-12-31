@@ -5597,7 +5597,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if apply_upstream:
             if mode == "egress" and not egress_dev:
                 warnings.append(
-                    "Режим Egress: не задан egress_dev в настройках интерфейсов — секция [upstream] не менялась."
+                    "Через egress: не задан egress_dev в настройках интерфейсов — секция [upstream] не менялась."
                 )
             else:
                 new_text = _patch_mtproto_upstream_cfg(new_text, mode, egress_dev, tunnel_if)
@@ -7338,6 +7338,23 @@ def self_test() -> None:
             assert Path(cr_script).is_file()
             cr_rc, cr_out, _ = _run(["python3", cr_script, "self-test"], timeout=45.0)
             assert cr_rc == 0 and "self-test ok" in (cr_out or "")
+
+            webui_dir = Path(__file__).resolve().parent
+            admin_src = (webui_dir / "admin.html").read_text(encoding="utf-8")
+            mtp_sel_at = admin_src.index('id="mtpOutboundMode"')
+            mtp_opts = admin_src[mtp_sel_at : admin_src.index("</select>", mtp_sel_at)]
+            assert '<option value="direct">Как на шлюзе</option>' in mtp_opts
+            assert '<option value="egress">Через egress</option>' in mtp_opts
+            assert '<option value="tunnel">Через туннель</option>' in mtp_opts
+            assert "Геомаршрутизация" not in mtp_opts
+            assert ">direct<" not in mtp_opts
+            assert ">Egress<" not in mtp_opts
+            app_src = (webui_dir / "app.js").read_text(encoding="utf-8")
+            assert '{ value: "common", label: "Как на шлюзе" }' in app_src
+            assert '{ value: "egress", label: "Через egress" }' in app_src
+            assert '{ value: "tunnel", label: "Через туннель" }' in app_src
+            assert '{ value: "geo", label: "Геомаршрутизация" }' in app_src
+            assert "переключите исходящий на «Через egress»" in app_src
     finally:
         for key, value in saved_env.items():
             if value is None:
