@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -41,6 +42,10 @@ NFT_TABLE = "awg_mihomo"
 # Docker marks Amnezia replies at mangle+5, after this table. Skip the
 # published UDP replies here so the first packet is not TPROXY'd.
 DEFAULT_AMNEZIA_UDP_PORT = 55424
+# After container MASQUERADE is stripped, replies to Amnezia clients keep
+# destination 10.8.1.x. Those replies must return through the container and
+# must not match the geo catch-all TPROXY rule.
+DEFAULT_AMNEZIA_WG_SUBNET = "10.8.1.0/24"
 IFACE_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 AMNEZIA_CONTAINER_RE = re.compile(r"^amnezia-awg\d*$")
 # awg-quick sets conf.all.src_valid_mark=1. The effective value is
@@ -471,6 +476,40 @@ def amnezia_reply_skips(env: dict[str, str] | None = None) -> list[tuple[str, in
     return skips
 
 
+def amnezia_wg_subnet(env: dict[str, str] | None = None) -> str:
+    raw = DEFAULT_AMNEZIA_WG_SUBNET
+    if env:
+        raw = str(env.get("AMNEZIA_WG_SUBNET") or raw).strip() or raw
+    try:
+        net = ipaddress.ip_network(raw, strict=False)
+    except ValueError:
+        return DEFAULT_AMNEZIA_WG_SUBNET
+    if net.version != 4:
+        return DEFAULT_AMNEZIA_WG_SUBNET
+    return str(net)
+
+
+def render_wg_client_reply_skip(subnet: str) -> str:
+    """Return replies destined to the WG client subnet before TPROXY.
+
+    DNS replies from AmneziaDNS use source port 53 and the client's query
+    port as destination, so `th dport != 53` still matches them. TCP and
+    other UDP replies to the client have the same problem. Match the
+    destination subnet, not a single DNS port.
+    """
+    net = amnezia_wg_subnet({"AMNEZIA_WG_SUBNET": subnet})
+    return f"    ip daddr {net} return\n"
+
+
+def ipv4_in_subnet(addr: str, subnet: str) -> bool:
+    try:
+        host = ipaddress.ip_address(str(addr or "").strip())
+        net = ipaddress.ip_network(amnezia_wg_subnet({"AMNEZIA_WG_SUBNET": subnet}), strict=False)
+    except ValueError:
+        return False
+    return host.version == 4 and host in net
+
+
 def render_amnezia_reply_skips(skips: list[tuple[str, int]]) -> str:
     lines: list[str] = []
     seen: set[tuple[str, int]] = set()
@@ -523,6 +562,7 @@ def render_steering_rules(
     endpoints: list[str],
     reply_skips: list[tuple[str, int]] | None = None,
     client_policy: dict | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     egress = nft_escape(str(iface.get("egress_dev") or "eth0").strip() or "eth0")
     ingress = str(iface.get("ingress_dev") or "").strip()
@@ -536,6 +576,10 @@ def render_steering_rules(
     amnezia_skips = render_amnezia_reply_skips(
         reply_skips if reply_skips is not None else amnezia_reply_skips()
     )
+    # Installed with geo steering. When MASQUERADE is still on, replies go to
+    # the container address and this destination does not match. When it is
+    # stripped, DNS, TCP, and UDP replies to 10.8.1.0/24 return here.
+    wg_reply_skip = render_wg_client_reply_skip(amnezia_wg_subnet(env))
     client_policy = client_policy if client_policy is not None else load_client_policy()
     global_georouting = geo_active(iface, geo)
     steer_all_forward = global_georouting or bool(geo.get("domainMode")) or bool(geo.get("ipMode"))
@@ -583,7 +627,7 @@ def render_steering_rules(
     meta mark 0x7784 return
     meta mark 0x7785 return
     meta mark 200 return
-{amnezia_skips}{client_extras}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
+{amnezia_skips}{wg_reply_skip}{client_extras}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
 {catch_all}  }}
 {dns_chain}  chain output {{
     type route hook output priority mangle; policy accept;
@@ -644,6 +688,7 @@ def install_steering(
         endpoints,
         amnezia_reply_skips(env),
         client_policy=client_policy,
+        env=env,
     )
     tmp = Path(f"/tmp/awg-mihomo-{os.getpid()}.nft")
     tmp.write_text(rules, encoding="utf-8")
@@ -768,13 +813,38 @@ def self_test() -> None:
         "meta l4proto { tcp, udp } th dport != 53 ip daddr != 203.0.113.9 "
         f"counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}"
     )
+    wg_reply_skip = "ip daddr 10.8.1.0/24 return"
     assert skip_amn0 in prerouting
     assert skip_amn1 in prerouting
+    assert wg_reply_skip in prerouting
     assert marked_tproxy in prerouting
     assert catch_all in prerouting
     assert prerouting.index(skip_amn0) < prerouting.index(marked_tproxy)
     assert prerouting.index(skip_amn1) < prerouting.index(catch_all)
     assert prerouting.index("meta mark 0x7784 return") < prerouting.index(skip_amn0)
+    assert prerouting.index(skip_amn0) < prerouting.index(wg_reply_skip)
+    assert prerouting.index(wg_reply_skip) < prerouting.index(catch_all)
+    assert prerouting.index(wg_reply_skip) < prerouting.index(marked_tproxy)
+    # Live tunnel DNS failure: reply is 172.29.172.254:53 -> 10.8.1.1:<query port>.
+    # Catch-all matches because the destination port is not 53. The reply skip
+    # is by destination subnet, so TCP and other UDP replies match too.
+    assert ipv4_in_subnet("10.8.1.1", DEFAULT_AMNEZIA_WG_SUBNET)
+    assert not ipv4_in_subnet("172.29.172.254", DEFAULT_AMNEZIA_WG_SUBNET)
+    assert not ipv4_in_subnet("1.1.1.1", DEFAULT_AMNEZIA_WG_SUBNET)
+    tunnel_rules = render_steering_rules(
+        iface,
+        {"domainMode": True, "ipMode": False},
+        ["203.0.113.9"],
+        [("amn0", 55424)],
+        client_policy={"bypass_tproxy_hosts": ["10.8.1.1"], "force_tproxy_hosts": []},
+    )
+    tunnel_pre = tunnel_rules.split("chain prerouting {", 1)[1].split("chain dns_redirect {", 1)[0]
+    assert "ip saddr 10.8.1.1 return" in tunnel_pre
+    assert wg_reply_skip in tunnel_pre
+    assert tunnel_pre.index(wg_reply_skip) < tunnel_pre.index("th dport != 53")
+    assert "udp sport 53" not in tunnel_pre
+    assert render_wg_client_reply_skip("10.8.1.0/24; drop") == "    ip daddr 10.8.1.0/24 return\n"
+    assert wg_reply_skip in ip_rules
     assert "chain dns_redirect {" in domain_rules
     assert "type nat hook prerouting priority dstnat; policy accept;" in domain_rules
     assert f"redirect to :{DNS_PORT}" in domain_rules
