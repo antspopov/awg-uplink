@@ -40,6 +40,7 @@ TUNNEL_NAT_COMMENT = "awg-amnezia-client-tunnel-snat"
 COMMON_WG_EGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-egress-snat"
 COMMON_WG_INGRESS_NAT_COMMENT = "awg-amnezia-client-common-wg-ingress-snat"
 COMMON_WG_TUNNEL_NAT_COMMENT = "awg-amnezia-client-common-wg-tunnel-snat"
+LOCAL_DNAT_COMMENT = "awg-amnezia-client-local-dnat"
 CONTAINER_MASQUERADE_OIFS = ("eth0", "eth1")
 IFACE_APPLY_STATE = Path("/run/awg-webui-ifaces.state")
 DEFAULT_WG_SUBNET = "10.8.1.0/24"
@@ -511,6 +512,7 @@ def teardown_saved(state_path: Path = STATE_FILE) -> None:
         common_ip_rule=str(data.get("COMMON_WG_IP_RULE") or "").strip(),
         wg_route=str(data.get("WG_SUBNET_ROUTE") or ""),
         policy_table_routes=[item for item in (data.get("POLICY_TABLE_ROUTES") or "").split() if item],
+        local_dnat_rules=[item for item in (data.get("LOCAL_DNAT_RULES") or "").split() if item],
     )
     wg_for_masq = str(data.get("WG_SUBNET_FOR_MASQ") or DEFAULT_WG_SUBNET).strip()
     for container in [c for c in str(data.get("MASQUERADE_CONTAINERS") or "").split() if c]:
@@ -968,6 +970,161 @@ def teardown_policy_table_routes(specs: list[str]) -> None:
             )
 
 
+def normalize_ipv4_host(value: str) -> str:
+    text = str(value or "").strip().split("/", 1)[0]
+    if not _IPV4_HOST_RE.match(text):
+        return ""
+    return text
+
+
+def host_local_ipv4_addrs() -> set[str]:
+    found: set[str] = set()
+    proc = run(["ip", "-4", "-o", "addr", "show"], check=False)
+    for raw in (proc.stdout or "").splitlines():
+        parts = raw.split()
+        for idx, part in enumerate(parts):
+            if part != "inet" or idx + 1 >= len(parts):
+                continue
+            host = normalize_ipv4_host(parts[idx + 1])
+            if host and not host.startswith("127."):
+                found.add(host)
+    return found
+
+
+def load_access_public_ip() -> str:
+    path = cfg_dir() / "access.json"
+    if not path.is_file():
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return normalize_ipv4_host(str(data.get("public_ip") or ""))
+
+
+def gateway_nonlocal_ipv4s(
+    env: dict[str, str],
+    iface: dict | None = None,
+    *,
+    local_ips: set[str] | None = None,
+    access_public_ip: str = "",
+) -> list[str]:
+    """Gateway addresses that clients dial but that are not assigned on a local interface."""
+    iface = iface or {}
+    local = local_ips if local_ips is not None else host_local_ipv4_addrs()
+    candidates = [
+        access_public_ip or load_access_public_ip(),
+        str(iface.get("public_ingress_ip") or ""),
+        str(iface.get("ingress_ip") or ""),
+        str(iface.get("egress_ip") or ""),
+        str(env.get("INGRESS_IP") or ""),
+        str(env.get("EGRESS_IP") or ""),
+    ]
+    found: list[str] = []
+    for raw in candidates:
+        host = normalize_ipv4_host(raw)
+        if not host or host in local or host in found or host.startswith("127."):
+            continue
+        found.append(host)
+    return found
+
+
+def local_dnat_target(env: dict[str, str], local_ips: set[str] | None = None) -> str:
+    local = local_ips if local_ips is not None else host_local_ipv4_addrs()
+    ingress_ip = normalize_ipv4_host(str(env.get("INGRESS_IP") or ""))
+    egress_ip = normalize_ipv4_host(str(env.get("EGRESS_IP") or ""))
+    ingress_on = str(env.get("INGRESS_ENABLED") or "0").strip() == "1"
+    if ingress_on and ingress_ip and ingress_ip != egress_ip and (not local or ingress_ip in local):
+        return ingress_ip
+    if egress_ip and (not local or egress_ip in local):
+        return egress_ip
+    return ""
+
+
+def plan_gateway_local_dnat(
+    *,
+    wg_subnet: str,
+    public_ips: list[str],
+    local_ips: set[str],
+    dnat_to: str,
+) -> list[str]:
+    """DNAT Amnezia client traffic to a gateway public address onto a local address.
+
+    The public address is often not assigned on the guest. A client /32 lookup
+    would otherwise send that destination out the uplink or the egress default.
+    Ordinary internet destinations are not in public_ips.
+    """
+    target = normalize_ipv4_host(dnat_to)
+    subnet = str(wg_subnet or "").strip()
+    if not target or not subnet:
+        return []
+    specs: list[str] = []
+    for raw in public_ips:
+        host = normalize_ipv4_host(raw)
+        if not host or host in local_ips or host == target:
+            continue
+        spec = f"{subnet}:{host}:{target}"
+        if spec not in specs:
+            specs.append(spec)
+    return specs
+
+
+def local_dnat_argv(spec: str, *, delete: bool = False) -> list[str]:
+    subnet, public_ip, target = (spec.split(":") + ["", "", ""])[:3]
+    return [
+        "iptables",
+        "-t",
+        "nat",
+        "-D" if delete else "-A",
+        "PREROUTING",
+        "-s",
+        subnet,
+        "-d",
+        f"{public_ip}/32",
+        "-j",
+        "DNAT",
+        "--to-destination",
+        target,
+        "-m",
+        "comment",
+        "--comment",
+        LOCAL_DNAT_COMMENT,
+    ]
+
+
+def ensure_gateway_local_dnat(specs: list[str]) -> tuple[list[str], str]:
+    if not specs:
+        return [], ""
+    if not shutil.which("iptables"):
+        return [], "iptables is required to keep gateway addresses local"
+    installed: list[str] = []
+    for spec in specs:
+        check = local_dnat_argv(spec)
+        check[3] = "-C"
+        proc = run(check, check=False)
+        if proc.returncode != 0:
+            add = run(local_dnat_argv(spec), check=False)
+            if add.returncode != 0:
+                return installed, f"cannot DNAT gateway address for {spec}"
+        verify = run(check, check=False)
+        if verify.returncode != 0:
+            return installed, f"gateway address DNAT missing after install for {spec}"
+        installed.append(spec)
+    return installed, ""
+
+
+def teardown_gateway_local_dnat(specs: list[str]) -> None:
+    if not shutil.which("iptables"):
+        return
+    for spec in specs:
+        while True:
+            proc = run(local_dnat_argv(spec, delete=True), check=False)
+            if proc.returncode != 0:
+                break
+
+
 def teardown_client_override_kernel(
     *,
     ip_rules: list[str],
@@ -976,9 +1133,11 @@ def teardown_client_override_kernel(
     common_ip_rule: str,
     wg_route: str,
     policy_table_routes: list[str] | None = None,
+    local_dnat_rules: list[str] | None = None,
 ) -> None:
     teardown_client_override_ip_rules(ip_rules)
     teardown_client_override_snat(snat_rules)
+    teardown_gateway_local_dnat(local_dnat_rules or [])
     teardown_common_wg_snat(common_wg_snat)
     teardown_common_wg_ip_rule(common_ip_rule)
     teardown_wg_subnet_route(wg_route)
@@ -995,6 +1154,7 @@ def rollback_failed_apply(
     common_ip_rule: str,
     wg_route: str,
     policy_table_routes: list[str] | None = None,
+    local_dnat_rules: list[str] | None = None,
 ) -> None:
     teardown_client_override_kernel(
         ip_rules=ip_rules,
@@ -1003,6 +1163,7 @@ def rollback_failed_apply(
         common_ip_rule=common_ip_rule,
         wg_route=wg_route,
         policy_table_routes=policy_table_routes,
+        local_dnat_rules=local_dnat_rules,
     )
     for name in sorted(containers):
         restore_container_wg_masquerade(name, wg_subnet)
@@ -1502,6 +1663,7 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     common_ip_rule = ""
     wg_route = ""
     policy_table_routes: list[str] = []
+    local_dnat_rules: list[str] = []
 
     def fail(msg: str) -> tuple[bool, str]:
         rollback_failed_apply(
@@ -1513,6 +1675,7 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
             common_ip_rule=common_ip_rule,
             wg_route=wg_route,
             policy_table_routes=policy_table_routes,
+            local_dnat_rules=local_dnat_rules,
         )
         return False, msg
 
@@ -1555,6 +1718,23 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
     if table_err:
         return fail(table_err)
 
+    # Public gateway addresses are often not on a local interface. DNAT them
+    # before the client /32 lookup can send the packet out the uplink or egress.
+    local_ips = host_local_ipv4_addrs()
+    dnat_to = local_dnat_target(env, local_ips)
+    public_ips = gateway_nonlocal_ipv4s(env, load_iface_json(), local_ips=local_ips)
+    dnat_plan = plan_gateway_local_dnat(
+        wg_subnet=wg_subnet,
+        public_ips=public_ips,
+        local_ips=local_ips,
+        dnat_to=dnat_to,
+    )
+    if public_ips and not dnat_plan:
+        return fail("cannot choose a local address for gateway public destinations")
+    local_dnat_rules, dnat_err = ensure_gateway_local_dnat(dnat_plan)
+    if dnat_err:
+        return fail(dnat_err)
+
     for (host, table), prio in zip(rule_hosts, prios, strict=True):
         run(["ip", "rule", "del", "from", f"{host}/32", "table", table], check=False)
         run(
@@ -1593,6 +1773,8 @@ def apply_kernel(policy: RoutingPolicy, env: dict[str, str]) -> tuple[bool, str]
         + wg_route
         + "\nPOLICY_TABLE_ROUTES="
         + " ".join(policy_table_routes)
+        + "\nLOCAL_DNAT_RULES="
+        + " ".join(local_dnat_rules)
         + "\nCOMMON_WG_SNAT="
         + " ".join(common_wg_snat_specs)
         + "\nCOMMON_WG_IP_RULE="
@@ -1715,6 +1897,42 @@ def self_test() -> None:
     assert "10.8.1.0/24:amn0:202" not in live_plan
     assert "10.8.1.0/24:amn0:203" not in live_plan
     assert "10.8.1.0/24:172.29.172.2:amn0:202" in live_plan
+    # Public ingress is not a local guest address. Client tunnel/egress lookup
+    # must not send 168.222.192.214 out the uplink or the egress default.
+    local_guest = {"192.168.0.84", "192.168.0.109", "172.29.172.1"}
+    public_only = gateway_nonlocal_ipv4s(
+        {
+            "INGRESS_ENABLED": "1",
+            "INGRESS_IP": "192.168.0.84",
+            "EGRESS_IP": "192.168.0.109",
+        },
+        {"ingress_ip": "192.168.0.84", "egress_ip": "192.168.0.109"},
+        local_ips=local_guest,
+        access_public_ip="168.222.192.214",
+    )
+    assert public_only == ["168.222.192.214"]
+    assert "1.1.1.1" not in public_only
+    dnat_plan = plan_gateway_local_dnat(
+        wg_subnet="10.8.1.0/24",
+        public_ips=public_only + ["192.168.0.84"],
+        local_ips=local_guest,
+        dnat_to=local_dnat_target(
+            {
+                "INGRESS_ENABLED": "1",
+                "INGRESS_IP": "192.168.0.84",
+                "EGRESS_IP": "192.168.0.109",
+            },
+            local_guest,
+        ),
+    )
+    assert dnat_plan == ["10.8.1.0/24:168.222.192.214:192.168.0.84"]
+    assert all("1.1.1.1" not in spec for spec in dnat_plan)
+    assert all("192.168.0.84:192.168.0.84" not in spec for spec in dnat_plan)
+    dnat_add = local_dnat_argv(dnat_plan[0])
+    assert dnat_add[:4] == ["iptables", "-t", "nat", "-A"]
+    assert "168.222.192.214/32" in dnat_add
+    assert "192.168.0.84" in dnat_add
+    assert LOCAL_DNAT_COMMENT in dnat_add
     assert ROUTE_UI_LABELS[ROUTE_COMMON] == "Как на шлюзе"
     assert ROUTE_UI_LABELS[ROUTE_EGRESS] == "Через egress"
     assert ROUTE_UI_LABELS[ROUTE_TUNNEL] == "Через туннель"
