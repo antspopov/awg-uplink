@@ -489,6 +489,72 @@ def amnezia_wg_subnet(env: dict[str, str] | None = None) -> str:
     return str(net)
 
 
+def ipv4_host(value: str) -> str:
+    text = str(value or "").strip().split("/", 1)[0]
+    if re.fullmatch(r"(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}", text):
+        return text
+    return ""
+
+
+def load_access_public_ip() -> str:
+    data = load_json(CFG_DIR / "access.json")
+    return ipv4_host(str(data.get("public_ip") or ""))
+
+
+def gateway_service_addrs(
+    iface: dict | None = None,
+    env: dict[str, str] | None = None,
+    *,
+    access_public_ip: str = "",
+) -> list[str]:
+    """Addresses an Amnezia client may use to reach a local gateway service.
+
+    TPROXY prerouting runs before DNAT, so the client ACK still has the public
+    destination. After DNAT the same flow is addressed to the local ingress or
+    egress IP. Both sides have to bypass TPROXY. Ordinary internet destinations
+    are not in this list.
+    """
+    iface = iface or {}
+    env = env or {}
+    candidates = [
+        access_public_ip or load_access_public_ip(),
+        str(iface.get("public_ingress_ip") or ""),
+        str(iface.get("public_ip") or ""),
+        str(iface.get("ingress_ip") or ""),
+        str(iface.get("egress_ip") or ""),
+        str(env.get("INGRESS_IP") or ""),
+        str(env.get("EGRESS_IP") or ""),
+    ]
+    found: list[str] = []
+    for raw in candidates:
+        host = ipv4_host(raw)
+        if not host or host.startswith("127.") or host in found:
+            continue
+        found.append(host)
+    return found
+
+
+def render_wg_gateway_service_skip(subnet: str, addrs: list[str]) -> str:
+    """Keep the whole client connection to a gateway address off TPROXY.
+
+    The SYN can be DNATed to the local listener while a later ACK, still
+    addressed to the public IP, matches the geo catch-all. Returning only the
+    SYN is not enough: the ACK has to return as well.
+    """
+    net = amnezia_wg_subnet({"AMNEZIA_WG_SUBNET": subnet})
+    lines: list[str] = []
+    seen: set[str] = set()
+    for raw in addrs:
+        host = ipv4_host(raw)
+        if not host or host in seen:
+            continue
+        seen.add(host)
+        lines.append(f"    ip saddr {net} ip daddr {host} return")
+    if not lines:
+        return ""
+    return "\n".join(lines) + "\n"
+
+
 def render_wg_client_reply_skip(subnet: str) -> str:
     """Return replies destined to the WG client subnet before TPROXY.
 
@@ -563,6 +629,7 @@ def render_steering_rules(
     reply_skips: list[tuple[str, int]] | None = None,
     client_policy: dict | None = None,
     env: dict[str, str] | None = None,
+    gateway_addrs: list[str] | None = None,
 ) -> str:
     egress = nft_escape(str(iface.get("egress_dev") or "eth0").strip() or "eth0")
     ingress = str(iface.get("ingress_dev") or "").strip()
@@ -580,6 +647,10 @@ def render_steering_rules(
     # the container address and this destination does not match. When it is
     # stripped, DNS, TCP, and UDP replies to 10.8.1.0/24 return here.
     wg_reply_skip = render_wg_client_reply_skip(amnezia_wg_subnet(env))
+    # Before DNAT the ACK destination is still the public address. Before the
+    # catch-all, return that flow so the ACK reaches the local MTProto socket.
+    service_addrs = gateway_addrs if gateway_addrs is not None else gateway_service_addrs(iface, env)
+    wg_gateway_skip = render_wg_gateway_service_skip(amnezia_wg_subnet(env), service_addrs)
     client_policy = client_policy if client_policy is not None else load_client_policy()
     global_georouting = geo_active(iface, geo)
     steer_all_forward = global_georouting or bool(geo.get("domainMode")) or bool(geo.get("ipMode"))
@@ -627,7 +698,7 @@ def render_steering_rules(
     meta mark 0x7784 return
     meta mark 0x7785 return
     meta mark 200 return
-{amnezia_skips}{wg_reply_skip}{client_extras}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
+{amnezia_skips}{wg_reply_skip}{wg_gateway_skip}{client_extras}    meta mark {MARK_TPROXY_HEX} meta l4proto {{ tcp, udp }} counter tproxy ip to 127.0.0.1:{TPROXY_PORT}
 {catch_all}  }}
 {dns_chain}  chain output {{
     type route hook output priority mangle; policy accept;
@@ -797,12 +868,14 @@ def self_test() -> None:
         {"domainMode": True, "ipMode": False},
         ["203.0.113.9"],
         skips,
+        gateway_addrs=["168.222.192.214", "192.168.0.84"],
     )
     ip_rules = render_steering_rules(
         iface,
         {"domainMode": False, "ipMode": True},
         [],
         [("amn0", 55424)],
+        gateway_addrs=["168.222.192.214", "192.168.0.84"],
     )
     prerouting = domain_rules.split("chain prerouting {", 1)[1].split("chain dns_redirect {", 1)[0]
     skip_amn0 = 'iifname "amn0" udp sport 55424 return'
@@ -814,6 +887,8 @@ def self_test() -> None:
         f"counter meta mark set {MARK_TPROXY_HEX} tproxy ip to 127.0.0.1:{TPROXY_PORT}"
     )
     wg_reply_skip = "ip daddr 10.8.1.0/24 return"
+    wg_gateway_skip = "ip saddr 10.8.1.0/24 ip daddr 168.222.192.214 return"
+    wg_dnat_skip = "ip saddr 10.8.1.0/24 ip daddr 192.168.0.84 return"
     assert skip_amn0 in prerouting
     assert skip_amn1 in prerouting
     assert wg_reply_skip in prerouting
@@ -825,6 +900,30 @@ def self_test() -> None:
     assert prerouting.index(skip_amn0) < prerouting.index(wg_reply_skip)
     assert prerouting.index(wg_reply_skip) < prerouting.index(catch_all)
     assert prerouting.index(wg_reply_skip) < prerouting.index(marked_tproxy)
+    # Common/geo ACK to the public MTProto address must return before TPROXY.
+    # The public address is still the destination because this chain runs
+    # before DNAT. The local DNAT target is skipped too, for the same flow
+    # after the destination rewrite.
+    assert wg_gateway_skip in prerouting
+    assert wg_dnat_skip in prerouting
+    assert prerouting.index(wg_gateway_skip) < prerouting.index(catch_all)
+    assert prerouting.index(wg_dnat_skip) < prerouting.index(catch_all)
+    assert prerouting.index(wg_gateway_skip) < prerouting.index(marked_tproxy)
+    assert "ip saddr 10.8.1.0/24 ip daddr 1.1.1.1 return" not in prerouting
+    assert "ip saddr 10.8.1.0/24 return" not in prerouting
+    assert gateway_service_addrs(
+        {"ingress_ip": "192.168.0.84", "egress_ip": "192.168.0.109"},
+        {"INGRESS_IP": "192.168.0.84", "EGRESS_IP": "192.168.0.109"},
+        access_public_ip="168.222.192.214",
+    ) == ["168.222.192.214", "192.168.0.84", "192.168.0.109"]
+    assert "1.1.1.1" not in gateway_service_addrs(
+        {"ingress_ip": "192.168.0.84"},
+        {},
+        access_public_ip="168.222.192.214",
+    )
+    assert render_wg_gateway_service_skip("10.8.1.0/24; drop", ["168.222.192.214", "1.1.1.1; drop"]) == (
+        "    ip saddr 10.8.1.0/24 ip daddr 168.222.192.214 return\n"
+    )
     # Live tunnel DNS failure: reply is 172.29.172.254:53 -> 10.8.1.1:<query port>.
     # Catch-all matches because the destination port is not 53. The reply skip
     # is by destination subnet, so TCP and other UDP replies match too.
@@ -837,6 +936,7 @@ def self_test() -> None:
         ["203.0.113.9"],
         [("amn0", 55424)],
         client_policy={"bypass_tproxy_hosts": ["10.8.1.1"], "force_tproxy_hosts": []},
+        gateway_addrs=["168.222.192.214", "192.168.0.84"],
     )
     tunnel_pre = tunnel_rules.split("chain prerouting {", 1)[1].split("chain dns_redirect {", 1)[0]
     assert "ip saddr 10.8.1.1 return" in tunnel_pre
@@ -861,6 +961,19 @@ def self_test() -> None:
     assert 'iifname "amn0" return' not in prerouting
     assert 'iifname "amn0" meta l4proto' not in prerouting
     assert catch_all in prerouting
+    force_rules = render_steering_rules(
+        iface,
+        {"domainMode": False, "ipMode": False},
+        [],
+        [("amn0", 55424)],
+        client_policy={"bypass_tproxy_hosts": [], "force_tproxy_hosts": ["10.8.1.3"]},
+        gateway_addrs=["168.222.192.214", "192.168.0.84"],
+    )
+    force_pre = force_rules.split("chain prerouting {", 1)[1].split("chain output {", 1)[0]
+    force_tproxy = "ip saddr 10.8.1.3"
+    assert wg_gateway_skip in force_pre
+    assert force_pre.index(wg_gateway_skip) < force_pre.index(force_tproxy)
+    assert "ip daddr 1.1.1.1 return" not in force_pre
     # Manual include/exclude: a bare IPv4 is one host. Domain, URL, and IPv6 stay out.
     assert normalize_cidrs("34.160.111.145\n") == ["34.160.111.145/32"]
     assert normalize_cidrs("198.51.100.0/24\n198.51.100.10/32\n") == [
