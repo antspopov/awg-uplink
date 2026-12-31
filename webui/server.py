@@ -2037,6 +2037,18 @@ def _cert_live_status(domain: str, tls_mode: str) -> dict:
     }
 
 
+def _access_save_dependent_settings() -> tuple[str, ...]:
+    """Host settings that Access save must refresh after writing access.json."""
+    return (
+        "tls",
+        "ntfy",
+        "mtproto",
+        "mtproto-masking",
+        "iface-routing",
+        "amnezia-client-dnat",
+    )
+
+
 def _access_tls_needs_apply(domain: str) -> bool:
     host = str(domain or "").strip()
     mode = "letsencrypt" if host else "self-signed"
@@ -4135,10 +4147,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 self._set_webui_env_key("AWG_UI_DOMAIN", tls_domain)
                 self._set_webui_env_key("AWG_UI_TLS_MODE", mode)
                 live = _cert_live_status(domain, mode)
+            self._refresh_access_dependents()
         except Exception as ex:
             draft["save_status"] = "error"
             draft["save_error"] = str(ex)
-            draft["cert_status"] = "ошибка"
+            if _access_tls_needs_apply(domain):
+                draft["cert_status"] = "ошибка"
             self._store_access_config(draft)
             raise
         draft.update(
@@ -4151,17 +4165,44 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             }
         )
         self._store_access_config(draft)
-        try:
-            self._ensure_ntfy_public_url_synced()
-        except Exception:
-            pass
-        try:
-            self._maybe_sync_mtproto_after_iface_change()
-        except Exception:
-            pass
         payload = self._access_payload()
         payload["ok"] = True
+        payload["refreshed"] = list(_access_save_dependent_settings())
         return payload
+
+    def _refresh_mtproto_masking_vhost(self) -> None:
+        mask_path = Path("/etc/nginx/sites-available/mtproto-masking")
+        if not mask_path.is_file():
+            return
+        domain = _mtproto_web_host(_mtproto_web_panel_domain())
+        original = mask_path.read_text(encoding="utf-8")
+        patched = _patch_mtproto_masking_vhost_text(
+            original, panel_port=_webui_panel_port(), domain=domain
+        )
+        if patched == original:
+            return
+        mask_path.write_text(patched, encoding="utf-8")
+        rc, out, err = _run(["nginx", "-t"], timeout=20.0)
+        if rc != 0:
+            mask_path.write_text(original, encoding="utf-8")
+            raise RuntimeError((err or out or "nginx -t failed").strip())
+        rc, out, err = _run(["systemctl", "reload", "nginx"], timeout=20.0)
+        if rc != 0:
+            mask_path.write_text(original, encoding="utf-8")
+            _run(["nginx", "-t"], timeout=20.0)
+            _run(["systemctl", "reload", "nginx"], timeout=20.0)
+            raise RuntimeError((err or out or "nginx reload failed").strip())
+
+    def _refresh_access_dependents(self) -> None:
+        """Rebuild host settings that read the saved public address or domain."""
+        self._ensure_ntfy_public_url_synced()
+        sync = self._sync_mtproto_derived_config(apply_routing=False)
+        if not sync.get("skipped") and not sync.get("ok"):
+            raise RuntimeError(str(sync.get("error") or "mtproto sync failed"))
+        self._refresh_mtproto_masking_vhost()
+        # Restarts iface routing, which reapplies Amnezia client routes and the
+        # local DNAT for the public address just written to access.json.
+        self._apply_iface_routing()
 
     def _store_geo_config(self, geo: dict):
         g = self._normalize_geo_cfg(geo)
@@ -5560,12 +5601,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         persist_outbound_mode: str | None = None,
         apply_upstream: bool = True,
         restart_mtproto: bool = True,
+        apply_routing: bool = True,
     ) -> dict:
         with _MTPROTO_WEB_LOCK:
             return self._sync_mtproto_derived_config_impl(
                 persist_outbound_mode=persist_outbound_mode,
                 apply_upstream=apply_upstream,
                 restart_mtproto=restart_mtproto,
+                apply_routing=apply_routing,
             )
 
     def _sync_mtproto_derived_config_impl(
@@ -5574,6 +5617,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         persist_outbound_mode: str | None = None,
         apply_upstream: bool = True,
         restart_mtproto: bool = True,
+        apply_routing: bool = True,
     ) -> dict:
         cfg_path = self._mtproto_config_path()
         cfg_text = _read_text(cfg_path, "")
@@ -5637,15 +5681,16 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 warnings.append(str(ex).strip() or "не удалось оставить обложку на домене WEB-прокси")
         # MTProto policy routing lives in awg-webui-ifaces runtime script/unit.
         # Reinstall+restart the routing runtime to ensure latest project changes are applied.
-        try:
-            self._apply_iface_routing()
-        except Exception as ex:
-            return {
-                "ok": False,
-                "mode": mode,
-                "warnings": warnings,
-                "error": str(ex),
-            }
+        if apply_routing:
+            try:
+                self._apply_iface_routing()
+            except Exception as ex:
+                return {
+                    "ok": False,
+                    "mode": mode,
+                    "warnings": warnings,
+                    "error": str(ex),
+                }
         if not restart_mtproto:
             resp: dict = {
                 "ok": True,
@@ -7144,6 +7189,25 @@ def self_test() -> None:
             missing = _cert_live_status("docs.example.test", "letsencrypt")
             assert missing["cert_state"] == "missing"
             assert _access_tls_needs_apply("docs.example.test") is True
+            assert _access_save_dependent_settings() == (
+                "tls",
+                "ntfy",
+                "mtproto",
+                "mtproto-masking",
+                "iface-routing",
+                "amnezia-client-dnat",
+            )
+            access_save_src = Path(__file__).read_text(encoding="utf-8")
+            save_fn = access_save_src.split("def _op_access_save", 1)[1].split("def _store_geo_config", 1)[0]
+            assert "_refresh_access_dependents()" in save_fn
+            assert "_access_tls_needs_apply(domain)" in save_fn
+            refresh_fn = access_save_src.split("def _refresh_access_dependents", 1)[1].split(
+                "def _store_geo_config", 1
+            )[0]
+            assert "_apply_iface_routing()" in refresh_fn
+            assert "apply_routing=False" in refresh_fn
+            assert "_ensure_ntfy_public_url_synced()" in refresh_fn
+            assert "_refresh_mtproto_masking_vhost()" in refresh_fn
 
             host = "docs.example.test"
             live = le_dir / host
