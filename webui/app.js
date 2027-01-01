@@ -3942,8 +3942,7 @@ function renderIfaceFirewallServices(fw) {
       remove.textContent = "✕";
       remove.addEventListener("click", () => {
         const fw = collectIfaceFirewallDraft();
-        fw.custom_services = fw.custom_services.filter((item) => item.id !== row.id);
-        renderIfaceFirewallServices({ service_rows: fw.rows });
+        renderIfaceFirewallServices({ service_rows: fw.rows.filter((item) => item.id !== row.id) });
         if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
       });
       name.appendChild(remove);
