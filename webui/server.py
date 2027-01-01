@@ -7797,6 +7797,8 @@ def self_test() -> None:
             assert "ifaceFwStatusItem" in app_src
             assert "iface-fw-service__edit" in app_src
             assert "mini-btn user-action iface-fw-service__edit" in app_src
+            assert "openIfacePortModal" in app_src
+            assert "ifacePortModalSaveBtn" in app_src
             assert "ifaceFwCustomAdd" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
             assert "Интерфейсы и файрвол" in admin_src

@@ -7,7 +7,7 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270101-10" />
+    <link rel="stylesheet" href="./styles.css?v=20270101-11" />
     <link rel="stylesheet" href="./admin-shell.css?v=20261230-4" />
   </head>
   <body>
@@ -1253,6 +1253,27 @@
       </div>
     </div>
 
+    <div class="modal-overlay hidden" id="ifacePortModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="ifacePortModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="ifacePortModalTitle">Изменить порт</div>
+          <button class="icon-btn" id="ifacePortModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="help" id="ifacePortModalHelp">Введите новый порт и сохраните. Отмена оставит текущий порт.</div>
+          <div class="field">
+            <label for="ifacePortModalInput">Новый порт</label>
+            <input id="ifacePortModalInput" type="number" min="1" max="65535" />
+          </div>
+          <div class="help" id="ifacePortModalResult" role="status"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" type="button" id="ifacePortModalCancelBtn">Отмена</button>
+          <button class="btn btn--primary" type="button" id="ifacePortModalSaveBtn">Сохранить</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-overlay hidden" id="webuiUpdateModalOverlay" aria-hidden="true">
       <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="webuiUpdateModalTitle">
         <div class="modal-head">
@@ -1617,7 +1638,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270101-10"></script>
+    <script src="./app.js?v=20270101-11"></script>
   </body>
 </html>
 

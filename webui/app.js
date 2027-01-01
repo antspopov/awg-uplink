@@ -3973,14 +3973,7 @@ function renderIfaceFirewallServices(fw) {
       edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));
       edit.textContent = "✎";
       edit.addEventListener("click", () => {
-        port.hidden = false;
-        portValue.hidden = true;
-        edit.hidden = true;
-        port.focus();
-        port.select();
-      });
-      port.addEventListener("input", () => {
-        portValue.textContent = port.value;
+        openIfacePortModal(row.id, row.label || row.id, port.value || row.port);
       });
       portWrap.appendChild(edit);
     }
@@ -4101,6 +4094,76 @@ function ifaceFirewallSaveBody() {
     ports: collected.ports,
     custom_services: collected.custom_services,
   };
+}
+
+let ifacePortEdit = null;
+
+function closeIfacePortModal() {
+  const overlay = $("ifacePortModalOverlay");
+  if (!overlay) return;
+  overlay.classList.add("hidden");
+  overlay.setAttribute("aria-hidden", "true");
+  ifacePortEdit = null;
+}
+
+function openIfacePortModal(serviceId, label, currentPort) {
+  const overlay = $("ifacePortModalOverlay");
+  const input = $("ifacePortModalInput");
+  const result = $("ifacePortModalResult");
+  if (!overlay || !input) return;
+  ifacePortEdit = { id: serviceId, label: label || serviceId, current: String(currentPort || "") };
+  $("ifacePortModalTitle").textContent = "Изменить порт: " + ifacePortEdit.label;
+  $("ifacePortModalHelp").textContent = "Сейчас порт " + ifacePortEdit.current + ". Введите новый порт и сохраните. Отмена оставит текущий порт.";
+  input.value = ifacePortEdit.current;
+  if (result) result.textContent = "";
+  if ($("ifacePortModalCancelBtn")) $("ifacePortModalCancelBtn").textContent = "Отмена";
+  if ($("ifacePortModalSaveBtn")) $("ifacePortModalSaveBtn").hidden = false;
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  input.focus();
+  input.select();
+}
+
+function initIfacePortModal() {
+  const overlay = $("ifacePortModalOverlay");
+  if (!overlay) return;
+  const cancel = () => closeIfacePortModal();
+  $("ifacePortModalCancelBtn")?.addEventListener("click", cancel);
+  $("ifacePortModalCloseBtn")?.addEventListener("click", cancel);
+  if ($("ifacePortModalCancelBtn")) $("ifacePortModalCancelBtn").textContent = "Отмена";
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) cancel();
+  });
+  $("ifacePortModalSaveBtn")?.addEventListener("click", async () => {
+    if (!ifacePortEdit) return;
+    const input = $("ifacePortModalInput");
+    const result = $("ifacePortModalResult");
+    const next = Number(input && input.value);
+    if (!Number.isInteger(next) || next < 1 || next > 65535) {
+      if (result) result.textContent = "Укажите порт от 1 до 65535.";
+      return;
+    }
+    const portInput = document.querySelector(`[data-service-port="${ifacePortEdit.id}"]`);
+    if (!portInput) {
+      if (result) result.textContent = "Не удалось найти порт этой службы.";
+      return;
+    }
+    const previous = portInput.value;
+    portInput.value = String(next);
+    if (result) result.textContent = "Сохраняю порт " + next + "…";
+    const saved = await saveInterfaceConfig();
+    if (!saved) {
+      portInput.value = previous;
+      if (result) result.textContent = "Порт не изменён. Исправьте значение и сохраните снова или нажмите «Отмена».";
+      return;
+    }
+    const shown = document.querySelector(`[data-service="${ifacePortEdit.id}"] .iface-fw-service__port-value`);
+    const now = shown ? shown.textContent : String(next);
+    if (result) result.textContent = "Порт " + ifacePortEdit.label + " теперь " + now + ".";
+    toast("Порт " + ifacePortEdit.label + " изменён на " + now + ".", "ok", 3200);
+    if ($("ifacePortModalSaveBtn")) $("ifacePortModalSaveBtn").hidden = true;
+    if ($("ifacePortModalCancelBtn")) $("ifacePortModalCancelBtn").textContent = "Закрыть";
+  });
 }
 
 function fillIfaceFirewallForm(fw, cfg) {
@@ -4528,74 +4591,80 @@ function initAccessPanel() {
   });
 }
 
+async function saveInterfaceConfig() {
+  const btn = $("ifaceSaveBtn");
+  const body = {
+    egress_dev: $("egressDev").value,
+    egress_ip: $("egressIp").value,
+    egress_gw: $("egressGw").value.trim(),
+    ingress_dev: $("ingressDev").value,
+    ingress_ip: $("ingressIp").value,
+    ingress_gw: $("ingressGw").value.trim(),
+    route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
+    geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
+    firewall: ifaceFirewallSaveBody(),
+  };
+  if (!body.egress_dev || !body.egress_ip) {
+    toast("Нужно выбрать egress интерфейс и IPv4.", "error", 2200);
+    return false;
+  }
+  try {
+    if (btn) btn.disabled = true;
+    const oldPanelUrl = currentPanelUrl();
+    const res = await withBusyOverlay("Применяем маршрутизацию интерфейсов…", async () => {
+      return await postJsonAwaitTask("/api/net/routing/save", body);
+    });
+    refreshInterfaceStatuses(res && res.runtime ? res.runtime : null);
+    if (res && res.config && res.config.route_mode && window.__awgState) {
+      window.__awgState.routeMode = res.config.route_mode;
+      window.__awgState.persistedRouteMode = res.config.route_mode;
+    }
+    if (res && res.config && res.config.geo && window.__awgState) {
+      commitSavedGeoFingerprint(window.__awgState, res.config.geo);
+    } else if (window.__awgState) {
+      commitSavedGeoFingerprint(window.__awgState, window.__awgState.geo);
+    }
+    if (window.__awgState) {
+      window.__awgState.interfaceConfigReady = isInterfaceConfigReady(res && res.config ? res.config : body);
+    }
+    setInterfaceConfigGateLocked(!(window.__awgState && window.__awgState.interfaceConfigReady));
+    toast("Сохранено успешно. Маршрутизация применена.", "ok");
+    if (res && res.reopen_required) {
+      showIfaceReopenNotice(res);
+      toast(String(res.reopen_message || "Откройте панель снова по адресу ingress."), "warn", 8000);
+      return true;
+    }
+    showIfaceReopenNotice(null);
+    if (res && res.panel_reconnect) {
+      const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port);
+      await followAnsweredPanelAddress(oldPanelUrl, nextUrl);
+    }
+    await refreshAccessPanel();
+    if (res && res.warning) toast(String(res.warning), "warn", 5200);
+    if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
+    if (res && res.config && res.config.firewall) {
+      fillIfaceFirewallForm(res.config.firewall, res.config);
+    }
+    if (window.__awgState) window.__awgState.ifaceFwSyncDirty = false;
+    await refreshDnsPanel();
+    if (window.__awgState) {
+      await refreshMtprotoState(window.__awgState);
+      await refreshTunnelsState(window.__awgState);
+    }
+    return true;
+  } catch (e) {
+    setStatusById("egressStatus", "dot--bad", "ошибка применения");
+    setStatusById("ingressStatus", "dot--bad", "ошибка применения");
+    toast(`Ошибка применения: ${e?.message || "unknown"}`, "error", 2600);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function initInterfaceSave() {
-  $("ifaceSaveBtn").addEventListener("click", async () => {
-    const btn = $("ifaceSaveBtn");
-    const body = {
-      egress_dev: $("egressDev").value,
-      egress_ip: $("egressIp").value,
-      egress_gw: $("egressGw").value.trim(),
-      ingress_dev: $("ingressDev").value,
-      ingress_ip: $("ingressIp").value,
-      ingress_gw: $("ingressGw").value.trim(),
-      route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
-      geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
-      firewall: ifaceFirewallSaveBody(),
-    };
-    if (!body.egress_dev || !body.egress_ip) {
-      toast("Нужно выбрать egress интерфейс и IPv4.", "error", 2200);
-      return;
-    }
-    try {
-      btn.disabled = true;
-      const oldPanelUrl = currentPanelUrl();
-      const res = await withBusyOverlay("Применяем маршрутизацию интерфейсов…", async () => {
-        return await postJsonAwaitTask("/api/net/routing/save", body);
-      });
-      refreshInterfaceStatuses(res && res.runtime ? res.runtime : null);
-      if (res && res.config && res.config.route_mode && window.__awgState) {
-        window.__awgState.routeMode = res.config.route_mode;
-        window.__awgState.persistedRouteMode = res.config.route_mode;
-      }
-      if (res && res.config && res.config.geo && window.__awgState) {
-        commitSavedGeoFingerprint(window.__awgState, res.config.geo);
-      } else if (window.__awgState) {
-        commitSavedGeoFingerprint(window.__awgState, window.__awgState.geo);
-      }
-      if (window.__awgState) {
-        window.__awgState.interfaceConfigReady = isInterfaceConfigReady(res && res.config ? res.config : body);
-      }
-      setInterfaceConfigGateLocked(!(window.__awgState && window.__awgState.interfaceConfigReady));
-      toast("Сохранено успешно. Маршрутизация применена.", "ok");
-      if (res && res.reopen_required) {
-        showIfaceReopenNotice(res);
-        toast(String(res.reopen_message || "Откройте панель снова по адресу ingress."), "warn", 8000);
-        return;
-      }
-      showIfaceReopenNotice(null);
-      if (res && res.panel_reconnect) {
-        const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port);
-        await followAnsweredPanelAddress(oldPanelUrl, nextUrl);
-      }
-      await refreshAccessPanel();
-      if (res && res.warning) toast(String(res.warning), "warn", 5200);
-      if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
-      if (res && res.config && res.config.firewall) {
-        fillIfaceFirewallForm(res.config.firewall, res.config);
-      }
-      if (window.__awgState) window.__awgState.ifaceFwSyncDirty = false;
-      await refreshDnsPanel();
-      if (window.__awgState) {
-        await refreshMtprotoState(window.__awgState);
-        await refreshTunnelsState(window.__awgState);
-      }
-    } catch (e) {
-      setStatusById("egressStatus", "dot--bad", "ошибка применения");
-      setStatusById("ingressStatus", "dot--bad", "ошибка применения");
-      toast(`Ошибка применения: ${e?.message || "unknown"}`, "error", 2600);
-    } finally {
-      btn.disabled = false;
-    }
+  $("ifaceSaveBtn").addEventListener("click", () => {
+    saveInterfaceConfig();
   });
 }
 
@@ -5282,6 +5351,7 @@ async function main() {
   initCoverPanel();
   initPanelAdmins();
   initInterfaceSave();
+  initIfacePortModal();
   initAccessPanel();
   initNetplanEditor();
   setInterfaceConfigGateLocked(true);
