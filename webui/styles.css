@@ -647,6 +647,10 @@ body::before {
   font-weight: 650;
 }
 
+.iface-fw-service--shared {
+  grid-template-columns: minmax(120px, 1fr) 150px 72px minmax(240px, 1.8fr);
+}
+
 .iface-fw-service__name {
   display: flex;
   align-items: center;

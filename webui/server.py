@@ -2727,6 +2727,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if isinstance(fw_body.get("services"), dict):
             incoming = dict(fw_body.get("services"))
             prev_services = cur.get("services") if isinstance(cur.get("services"), dict) else {}
+            # Пустой список служб значит, что форма ролей стёрла карточку. Сохраняем прежние переключатели.
+            if not incoming and prev_services:
+                incoming = dict(prev_services)
+                if isinstance(fw_body.get("custom_services"), list) and not fw_body.get("custom_services"):
+                    fw_body = dict(fw_body)
+                    fw_body.pop("custom_services", None)
             ports_now = fwsvc.service_ports()
             for sid in fwsvc.SERVICE_IDS:
                 if fwsvc.service_available(sid, ports_now):
@@ -7799,6 +7805,9 @@ def self_test() -> None:
             assert "mini-btn user-action iface-fw-service__edit" in app_src
             assert "openIfacePortModal" in app_src
             assert "ifacePortModalSaveBtn" in app_src
+            assert "iface-fw-service--shared" in app_src
+            assert "data-service-shared" in app_src or "serviceShared" in app_src
+            assert "Сохраняем прежние переключатели" in server_src or "прежние переключатели" in server_src
             assert "ifaceFwCustomAdd" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
             assert "Интерфейсы и файрвол" in admin_src
