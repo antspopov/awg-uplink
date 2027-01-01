@@ -531,8 +531,18 @@ function initWebUiUpdateBanner() {
         await postJsonAwaitTask("/api/update/start", {}, 50 * 60 * 1000);
       });
       toast("Обновление завершено. Панель перезапускается…", "ok", 4500);
-      setTimeout(() => {
-        window.location.reload();
+      const oldUrl = currentPanelUrl();
+      const host = location.hostname;
+      setTimeout(async () => {
+        const candidates = [oldUrl, panelHttpsUrl(host, 443), panelHttpsUrl(host, 5000)];
+        for (const url of candidates) {
+          if (await panelAddressAnswers(url)) {
+            if (url !== oldUrl) window.location.replace(url);
+            else window.location.reload();
+            return;
+          }
+        }
+        showPanelMoveError("После обновления панель не ответила ни на старом, ни на новом адресе.");
       }, 6500);
     } catch (e) {
       const msg = String((e && e.message) || e || "ошибка");
@@ -3499,6 +3509,10 @@ function initMtprotoPanel(state) {
         toast(ws.join(" "), "warn", 5200);
       }
       toast(action === "update" ? "MTProto обновлен." : "MTProto установлен.", "ok", 2600);
+      if (res && res.panel_reconnect) {
+        const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port || 5000);
+        await followAnsweredPanelAddress(currentPanelUrl(), nextUrl);
+      }
       await refreshMtprotoState(state);
     } catch (e) {
       toast(`Ошибка установки MTProto: ${e?.message || "unknown"}`, "error", 4200);
@@ -3854,11 +3868,121 @@ function ifaceIngressSplitActive(cfg) {
   return Boolean(iip && id && (iip !== eip || id !== ed));
 }
 
+function firewallServiceRows(fw) {
+  if (fw && Array.isArray(fw.service_rows) && fw.service_rows.length) return fw.service_rows;
+  return [];
+}
+
+function renderIfaceFirewallServices(fw) {
+  const box = $("ifaceFwServices");
+  if (!box) return;
+  const rows = firewallServiceRows(fw);
+  box.replaceChildren();
+  for (const row of rows) {
+    const line = document.createElement("div");
+    line.className = "iface-fw-service";
+    line.dataset.service = row.id;
+    const name = document.createElement("div");
+    name.className = "iface-fw-service__name";
+    name.textContent = row.label || row.id;
+    const port = document.createElement("input");
+    port.className = "iface-fw-service__port";
+    port.type = "number";
+    port.min = "1";
+    port.max = "65535";
+    port.value = String(row.port || "");
+    port.dataset.servicePort = row.id;
+    port.disabled = !row.port_editable;
+    const ingress = document.createElement("label");
+    ingress.className = "iface-fw-service__switch";
+    const ing = document.createElement("input");
+    ing.type = "checkbox";
+    ing.checked = Boolean(row.ingress);
+    ing.disabled = Boolean(row.ingress_locked);
+    ing.dataset.serviceIngress = row.id;
+    ingress.appendChild(ing);
+    ingress.appendChild(document.createTextNode("ingress"));
+    const egress = document.createElement("label");
+    egress.className = "iface-fw-service__switch";
+    const eg = document.createElement("input");
+    eg.type = "checkbox";
+    eg.checked = Boolean(row.egress);
+    eg.disabled = Boolean(row.egress_locked);
+    eg.dataset.serviceEgress = row.id;
+    egress.appendChild(eg);
+    egress.appendChild(document.createTextNode("egress"));
+    const status = document.createElement("div");
+    status.className = "iface-fw-service__status";
+    const bits = [
+      row.running ? "запущена" : "не запущена",
+      row.open_ingress ? "открыта на ingress" : "закрыта на ingress",
+      row.open_egress ? "открыта на egress" : "закрыта на egress",
+    ];
+    if (row.status) bits.push(row.status);
+    status.textContent = bits.join("; ");
+    line.appendChild(name);
+    line.appendChild(port);
+    line.appendChild(ingress);
+    line.appendChild(egress);
+    line.appendChild(status);
+    box.appendChild(line);
+  }
+}
+
+function collectIfaceFirewallServices() {
+  const services = {};
+  const ports = {};
+  const box = $("ifaceFwServices");
+  if (!box) return { services, ports };
+  for (const line of box.querySelectorAll(".iface-fw-service")) {
+    const id = line.dataset.service;
+    if (!id) continue;
+    const ing = line.querySelector(`[data-service-ingress="${id}"]`);
+    const eg = line.querySelector(`[data-service-egress="${id}"]`);
+    const port = line.querySelector(`[data-service-port="${id}"]`);
+    services[id] = {
+      ingress: Boolean(ing && ing.checked),
+      egress: Boolean(eg && eg.checked),
+    };
+    if (port) ports[id] = port.value;
+  }
+  return { services, ports };
+}
+
+function ifaceFirewallSaveBody() {
+  const collected = collectIfaceFirewallServices();
+  return {
+    enabled: !$("ifaceFwEnabled") || $("ifaceFwEnabled").checked,
+    services: collected.services,
+    ports: collected.ports,
+    extra_egress_tcp_ports: $("ifaceFwEgressPorts") ? $("ifaceFwEgressPorts").value : "",
+    extra_ingress_tcp_ports: $("ifaceFwIngressPorts") ? $("ifaceFwIngressPorts").value : "",
+    egress_tcp_ports: $("ifaceFwEgressPorts") ? $("ifaceFwEgressPorts").value : "",
+    ingress_tcp_ports: $("ifaceFwIngressPorts") ? $("ifaceFwIngressPorts").value : "",
+  };
+}
+
+function fillIfaceFirewallForm(fw, cfg) {
+  const data = fw || {};
+  if ($("ifaceFwEgressPorts")) {
+    const extra = Array.isArray(data.extra_egress_tcp_ports) ? data.extra_egress_tcp_ports : [];
+    $("ifaceFwEgressPorts").value = extra.join(", ");
+  }
+  if ($("ifaceFwIngressPorts")) {
+    const extra = Array.isArray(data.extra_ingress_tcp_ports) ? data.extra_ingress_tcp_ports : [];
+    $("ifaceFwIngressPorts").value = extra.join(", ");
+  }
+  if ($("ifaceFwEnabled")) {
+    $("ifaceFwEnabled").checked = data.enabled !== false;
+  }
+  renderIfaceFirewallServices(data);
+  updateIfaceFwReservedUI(data, cfg);
+}
+
 function updateIfaceFwReservedUI(fw, cfg) {
   const note = $("ifaceFwReservedNote");
-  const chips = $("ifaceFwReservedPorts");
   const ingField = $("ifaceFwIngressField");
-  if (!note || !chips) return;
+  if (!note) return;
   const reserved = Array.isArray(fw && fw.reserved_tcp_ports) ? fw.reserved_tcp_ports : [];
   const applyOn =
     fw && fw.reserved_apply_on === "ingress"
@@ -3868,11 +3992,16 @@ function updateIfaceFwReservedUI(fw, cfg) {
         : ifaceIngressSplitActive(cfg)
           ? "ingress"
           : "egress";
-  chips.textContent = reserved.length ? reserved.join(", ") : "80, 443, 5000, 5001";
   const ifaceLabel = applyOn === "ingress" ? "ingress" : "egress";
-  note.textContent = `Порты ${chips.textContent} всегда открыты на интерфейсе ${ifaceLabel} (ingress=egress — на egress).`;
+  const panelPort = fw && fw.panel_port ? fw.panel_port : "";
+  note.textContent = reserved.length
+    ? `На стороне ${ifaceLabel} нельзя закрыть порты ${reserved.join(", ")}. Панель сейчас на порту ${panelPort || "—"}.`
+    : `Критические службы на стороне ${ifaceLabel} закрыть нельзя.`;
   if (ingField) {
     ingField.hidden = !ifaceIngressSplitActive(cfg);
+  }
+  if ($("ifaceFwServices") && !firewallServiceRows(fw).length) {
+    renderIfaceFirewallServices(fw);
   }
 }
 
@@ -3918,12 +4047,7 @@ async function initNetworkForm(state) {
       autoFillGateway($("ingressGw"), $("ingressIp").value, ipv4MetaForDevice(ifaces, $("ingressDev").value, $("ingressIp").value));
     }
     const fw = cfg.firewall || {};
-    $("ifaceFwEgressPorts").value = Array.isArray(fw.egress_tcp_ports) ? fw.egress_tcp_ports.join(", ") : "";
-    $("ifaceFwIngressPorts").value = Array.isArray(fw.ingress_tcp_ports) ? fw.ingress_tcp_ports.join(", ") : "";
-    if ($("ifaceFwEnabled")) {
-      $("ifaceFwEnabled").checked = fw.enabled !== false;
-    }
-    updateIfaceFwReservedUI(fw, cfg);
+    fillIfaceFirewallForm(fw, cfg);
     if (cfg.route_mode) {
       state.routeMode = cfg.route_mode;
       state.persistedRouteMode = cfg.route_mode;
@@ -3961,16 +4085,12 @@ function initIfaceFirewallSync(state) {
   const refreshReserved = () => {
     updateIfaceFwReservedUI(
       {
-        reserved_tcp_ports: ($("ifaceFwReservedPorts")?.textContent || "80, 443, 5000")
-          .split(",")
-          .map((s) => parseInt(s.trim(), 10))
-          .filter((n) => Number.isFinite(n)),
         reserved_apply_on: ifaceIngressSplitActive(currentIfaceCfgFromForm()) ? "ingress" : "egress",
       },
       currentIfaceCfgFromForm(),
     );
   };
-  for (const id of ["ifaceFwEnabled", "ifaceFwEgressPorts", "ifaceFwIngressPorts"]) {
+  for (const id of ["ifaceFwEnabled", "ifaceFwEgressPorts", "ifaceFwIngressPorts", "ifaceFwServices"]) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.addEventListener("change", mark);
@@ -4096,16 +4216,75 @@ async function refreshAccessPanel() {
   }
 }
 
-function panelHttpsUrl(host) {
+function panelHttpsUrl(host, port) {
   const name = String(host || "").trim();
   if (!name) return "";
-  const port = location.port || "5000";
-  return `https://${name}:${port}/`;
+  const usePort = String(port || location.port || "443");
+  return `https://${name}:${usePort}/`;
+}
+
+function currentPanelUrl() {
+  return `${location.protocol}//${location.host}/`;
+}
+
+async function panelAddressAnswers(url) {
+  const target = String(url || "").trim();
+  if (!target) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    await fetch(target, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function showPanelMoveError(message) {
+  const box = document.getElementById("ifacePanelMoveError");
+  if (!box) return;
+  const text = String(message || "").trim();
+  box.hidden = !text;
+  box.textContent = text;
+}
+
+async function followAnsweredPanelAddress(oldUrl, newUrl) {
+  const oldTarget = String(oldUrl || "").trim();
+  const newTarget = String(newUrl || "").trim();
+  const [oldOk, newOk] = await Promise.all([
+    panelAddressAnswers(oldTarget),
+    panelAddressAnswers(newTarget),
+  ]);
+  if (newOk) {
+    if (oldOk && oldTarget && oldTarget !== newTarget) {
+      toast("Старый адрес панели ещё отвечает. Открываю новый адрес.", "warn", 4000);
+    }
+    if (newTarget && newTarget !== currentPanelUrl()) {
+      window.location.replace(newTarget);
+    }
+    return true;
+  }
+  if (oldOk) {
+    showPanelMoveError(
+      `Смена адреса панели не завершилась. Новый адрес не ответил: ${newTarget || "нет"}. Панель остаётся на ${oldTarget}.`,
+    );
+    toast("Новый адрес панели не ответил.", "error", 7000);
+    return false;
+  }
+  showPanelMoveError(
+    `Панель не ответила ни на старом адресе ${oldTarget || "нет"}, ни на новом адресе ${newTarget || "нет"}.`,
+  );
+  toast("Панель не ответила ни на старом, ни на новом адресе.", "error", 8000);
+  return false;
 }
 
 function showIfaceReopenNotice(res) {
   const box = document.getElementById("ifaceReopenNotice");
-  if (!box) return;
+  const text = document.getElementById("ifaceReopenText");
+  const link = document.getElementById("ifaceReopenLink");
+  if (!box || !text || !link) return;
   const url = String((res && res.reopen_url) || "").trim();
   const message = String((res && res.reopen_message) || "").trim();
   if (!url && !message) {
@@ -4113,17 +4292,15 @@ function showIfaceReopenNotice(res) {
     return;
   }
   box.hidden = false;
-  box.replaceChildren();
-  const text = document.createElement("span");
-  text.textContent = message || "Вход на egress закрыт. Откройте панель снова по адресу ingress.";
-  box.appendChild(text);
+  text.textContent =
+    message ||
+    "Роли ingress и egress изменены. Эта вкладка больше не является входом. Откройте панель снова по адресу ingress.";
   if (url) {
-    const reopen = document.createElement("a");
-    reopen.id = "ifaceReopenLink";
-    reopen.href = url;
-    reopen.textContent = url;
-    box.appendChild(document.createTextNode(" "));
-    box.appendChild(reopen);
+    link.href = url;
+    link.textContent = url;
+    link.hidden = false;
+  } else {
+    link.hidden = true;
   }
 }
 
@@ -4148,16 +4325,16 @@ function initAccessPanel() {
         (res && res.panel_url) ||
         panelHttpsUrl((body.domain || body.public_ip || "").trim());
       if (nextUrl) {
-        toast((res && res.reopen_message) || `Откройте панель снова: ${nextUrl}`, "ok", 2500);
-        window.location.replace(nextUrl);
+        toast((res && res.reopen_message) || `Проверяю адрес панели: ${nextUrl}`, "ok", 2500);
+        await followAnsweredPanelAddress(currentPanelUrl(), nextUrl);
         return;
       }
     } catch (e) {
       const fallbackUrl = panelHttpsUrl((body.domain || body.public_ip || "").trim());
       const msg = String(e?.message || "unknown");
       if (fallbackUrl && /fetch|network|failed|сертификат|certificate|ssl|tls/i.test(msg)) {
-        toast(`Сертификат обновлён. Откройте панель снова: ${fallbackUrl}`, "warn", 2500);
-        window.location.replace(fallbackUrl);
+        toast(`Сертификат обновлён. Проверяю адрес панели: ${fallbackUrl}`, "warn", 2500);
+        await followAnsweredPanelAddress(currentPanelUrl(), fallbackUrl);
         return;
       }
       setStatusById("accessSaveStatus", "dot--bad", "ошибка сохранения");
@@ -4183,11 +4360,7 @@ function initInterfaceSave() {
       ingress_gw: $("ingressGw").value.trim(),
       route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
       geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
-      firewall: {
-        enabled: !$("ifaceFwEnabled") || $("ifaceFwEnabled").checked,
-        egress_tcp_ports: $("ifaceFwEgressPorts").value,
-        ingress_tcp_ports: $("ifaceFwIngressPorts").value,
-      },
+      firewall: ifaceFirewallSaveBody(),
     };
     if (!body.egress_dev || !body.egress_ip) {
       toast("Нужно выбрать egress интерфейс и IPv4.", "error", 2200);
@@ -4195,6 +4368,7 @@ function initInterfaceSave() {
     }
     try {
       btn.disabled = true;
+      const oldPanelUrl = currentPanelUrl();
       const res = await withBusyOverlay("Применяем маршрутизацию интерфейсов…", async () => {
         return await postJsonAwaitTask("/api/net/routing/save", body);
       });
@@ -4219,14 +4393,15 @@ function initInterfaceSave() {
       } else {
         showIfaceReopenNotice(null);
       }
+      if (res && res.panel_reconnect) {
+        const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port);
+        await followAnsweredPanelAddress(oldPanelUrl, nextUrl);
+      }
       await refreshAccessPanel();
       if (res && res.warning) toast(String(res.warning), "warn", 5200);
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
       if (res && res.config && res.config.firewall) {
-        const fw = res.config.firewall;
-        $("ifaceFwEgressPorts").value = Array.isArray(fw.egress_tcp_ports) ? fw.egress_tcp_ports.join(", ") : "";
-        $("ifaceFwIngressPorts").value = Array.isArray(fw.ingress_tcp_ports) ? fw.ingress_tcp_ports.join(", ") : "";
-        updateIfaceFwReservedUI(fw, res.config);
+        fillIfaceFirewallForm(res.config.firewall, res.config);
       }
       if (window.__awgState) window.__awgState.ifaceFwSyncDirty = false;
       await refreshDnsPanel();
@@ -4632,11 +4807,7 @@ function initRoutingPanel(state) {
         route_mode: "georouting",
         geo: state.geo || {},
         apply_geo_ip_refresh: true,
-        firewall: {
-          enabled: !$("ifaceFwEnabled") || $("ifaceFwEnabled").checked,
-          egress_tcp_ports: $("ifaceFwEgressPorts").value,
-          ingress_tcp_ports: $("ifaceFwIngressPorts").value,
-        },
+        firewall: ifaceFirewallSaveBody(),
       };
       if (!body.egress_dev || !body.egress_ip) {
         toast("Нужно выбрать egress интерфейс и IPv4.", "error", 2200);
@@ -4658,10 +4829,7 @@ function initRoutingPanel(state) {
       }
       refreshInterfaceStatuses(res && res.runtime ? res.runtime : null);
       if (res && res.config && res.config.firewall) {
-        const fw = res.config.firewall;
-        $("ifaceFwEgressPorts").value = Array.isArray(fw.egress_tcp_ports) ? fw.egress_tcp_ports.join(", ") : "";
-        $("ifaceFwIngressPorts").value = Array.isArray(fw.ingress_tcp_ports) ? fw.ingress_tcp_ports.join(", ") : "";
-        updateIfaceFwReservedUI(fw, res.config);
+        fillIfaceFirewallForm(res.config.firewall, res.config);
       }
       toast("Georouting применен. Сервисы обновления списков перезапущены.", "ok", 2600);
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);

@@ -11,13 +11,14 @@ WEBUI_DOMAIN=""
 TLS_MODE="self-signed"
 WEBUI_MASK_PORT="${AWG_UI_MASK_PORT:-5000}"
 WEBUI_NTFY_PORT="${AWG_UI_NTFY_PORT:-5001}"
+WEBUI_KEEP_PORT=""
 
 log() { echo "[awg-webui-tls-apply] $*"; }
 die() { echo "[awg-webui-tls-apply] ERROR: $*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Usage: awg-webui-tls-apply.sh --domain NAME --mode self-signed|letsencrypt [--mask-port N] [--ntfy-port N]
+Usage: awg-webui-tls-apply.sh --domain NAME --mode self-signed|letsencrypt [--mask-port N] [--ntfy-port N] [--keep-port N]
 EOF
 }
 
@@ -27,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     --mode) TLS_MODE=${2:-}; shift 2 ;;
     --mask-port) WEBUI_MASK_PORT=${2:-}; shift 2 ;;
     --ntfy-port) WEBUI_NTFY_PORT=${2:-}; shift 2 ;;
+    --keep-port) WEBUI_KEEP_PORT=${2:-}; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -39,11 +41,24 @@ WEBUI_DOMAIN=${WEBUI_DOMAIN// /}
 [[ "$TLS_MODE" == "le" ]] && TLS_MODE="letsencrypt"
 [[ "$WEBUI_MASK_PORT" =~ ^[0-9]+$ ]] || die "invalid mask port"
 [[ "$WEBUI_NTFY_PORT" =~ ^[0-9]+$ ]] || die "invalid ntfy port"
+if [[ -n "$WEBUI_KEEP_PORT" ]]; then
+  [[ "$WEBUI_KEEP_PORT" =~ ^[0-9]+$ ]] || die "invalid keep port"
+fi
 [[ ${EUID:-0} -eq 0 ]] || die "run as root"
+
+panel_https_redirect() {
+  if [[ "$WEBUI_MASK_PORT" == "443" ]]; then
+    printf '%s' 'https://$host$request_uri'
+  else
+    printf '%s' "https://\$host:${WEBUI_MASK_PORT}\$request_uri"
+  fi
+}
 
 write_nginx_config() {
   local cert_path=$1
   local key_path=$2
+  local redirect
+  redirect=$(panel_https_redirect)
   install -d -m 755 /var/www/certbot
   cat >"$NGINX_SITE_PATH" <<EOF
 map \$http_upgrade \$connection_upgrade {
@@ -61,7 +76,7 @@ server {
     }
 
     location / {
-        return 301 https://\$host:${WEBUI_MASK_PORT}\$request_uri;
+        return 301 ${redirect};
     }
 }
 
@@ -90,6 +105,38 @@ server {
         proxy_set_header Connection "upgrade";
     }
 }
+EOF
+  if [[ -n "$WEBUI_KEEP_PORT" && "$WEBUI_KEEP_PORT" != "$WEBUI_MASK_PORT" ]]; then
+    cat >>"$NGINX_SITE_PATH" <<EOF
+
+server {
+    listen ${WEBUI_KEEP_PORT} ssl;
+    listen [::]:${WEBUI_KEEP_PORT} ssl;
+    server_name $WEBUI_DOMAIN;
+
+    ssl_certificate $cert_path;
+    ssl_certificate_key $key_path;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
+        send_timeout 300s;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+EOF
+  fi
+  cat >>"$NGINX_SITE_PATH" <<EOF
 
 server {
     listen ${WEBUI_NTFY_PORT} ssl;

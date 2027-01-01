@@ -10,10 +10,12 @@
 - **Без пакета ufw** — те же ограничения через nftables (`inet awg_webui_fw`); переключатель «выкл»
   только снимает эту таблицу.
 
-Порты 80, 443, masking (AWG_UI_MASK_PORT, по умолчанию 5000) и ntfy (AWG_UI_NTFY_PORT,
-по умолчанию 5001) всегда открываются на ingress при split или на egress, если ingress совпадает с egress.
+Службы HTTP, MTProto, панель, уведомления и SSH задаются отдельно. Панель на стороне входа
+закрыть нельзя. Пока действует Let's Encrypt, HTTP 80 на входе тоже закрыть нельзя.
+Пока MTProto не установлен, панель слушает 443, а 5000 не открывается. После установки MTProto
+панель переходит на свой порт, по умолчанию 5000, и 443 остаётся входом MTProto.
 Split — разные интерфейсы или два разных адреса, в том числе на одной сетевой карте.
-При split эти порты на egress закрыты: панель и вход остаются только на ingress.
+При split панель, HTTP, MTProto и уведомления на egress закрыты.
 Уже открытые сессии на этих портах egress тоже закрываются: UFW и nft пропускают
 established, поэтому после смены ролей старая вкладка иначе продолжает открывать панель.
 
@@ -31,6 +33,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+_HERE = Path(__file__).resolve().parent
+for _cand in (_HERE, Path("/opt/awg-uplink/lib"), Path("/usr/local/sbin")):
+    if (_cand / "awg_uplink_fw_services.py").is_file() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+        break
+import awg_uplink_fw_services as fwsvc  # noqa: E402
 
 CFG = Path(os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui"))
 ENV_FILE = CFG / "interfaces.env"
@@ -109,7 +118,7 @@ def load_ntfy_port() -> int:
 
 
 def reserved_tcp_ports() -> list[int]:
-    return sorted({80, 443, load_mask_port(), load_ntfy_port()})
+    return fwsvc.reserved_tcp_ports()
 
 
 def firewall_split_active(
@@ -139,7 +148,8 @@ def closed_egress_session_ports(eg_ports: list[int], split: bool) -> list[int]:
     if not split:
         return []
     allowed = set(eg_ports)
-    return [p for p in reserved_tcp_ports() if p not in allowed]
+    ports = set(fwsvc.panel_closed_session_ports()) | set(reserved_tcp_ports())
+    return [p for p in sorted(ports) if p not in allowed]
 
 
 def drop_closed_egress_sessions(egress_ip: str, ports: list[int]) -> None:
@@ -168,18 +178,23 @@ def effective_fw_ports(
     egress_ip: str = "",
     ingress_ip: str = "",
 ) -> tuple[list[int], list[int]]:
-    """Порты для UFW/nft: reserved на ingress при split, иначе на общем egress."""
+    """Порты для UFW/nft: замки служб на ingress при split, иначе на общем egress."""
     reserved = set(reserved_tcp_ports())
+    locked_off_egress = set(fwsvc.panel_closed_session_ports()) | reserved
     if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
-        eg = sorted({p for p in eg_ports if p not in reserved})
-        ing = sorted(set(ing_ports) | reserved)
+        eg = sorted({p for p in eg_ports if p not in locked_off_egress})
+        ing_set = set(ing_ports) | reserved
+        if not fwsvc.mtproto_installed():
+            stale = fwsvc.stored_panel_port_after_mtproto()
+            if stale not in reserved:
+                ing_set.discard(stale)
+                eg = [p for p in eg if p != stale]
+        ing = sorted(ing_set)
         return eg, ing
     return sorted(set(eg_ports) | set(ing_ports) | reserved), sorted(set(ing_ports))
 
 
 def load_fw_ports() -> tuple[list[int], list[int]]:
-    eg = [22]
-    ing = [22, 80, 443, load_mask_port(), load_ntfy_port()]
     fw = None
     if IFACE_JSON.exists():
         try:
@@ -193,17 +208,8 @@ def load_fw_ports() -> tuple[list[int], list[int]]:
             fw = dns.get("firewall") if isinstance(dns.get("firewall"), dict) else None
         except Exception:
             fw = None
-    if isinstance(fw, dict):
-        e = fw.get("egress_tcp_ports")
-        i = fw.get("ingress_tcp_ports")
-        try:
-            if isinstance(e, list):
-                eg = sorted({int(x) for x in e if str(x).isdigit() and 1 <= int(x) <= 65535}) or eg
-            if isinstance(i, list):
-                ing = sorted({int(x) for x in i if str(x).isdigit() and 1 <= int(x) <= 65535}) or ing
-        except Exception:
-            pass
-    return eg, ing
+    composed = fwsvc.compose_firewall(fw if isinstance(fw, dict) else None)
+    return list(composed["egress_tcp_ports"]), list(composed["ingress_tcp_ports"])
 
 
 def nft_delete_table() -> None:
@@ -612,7 +618,10 @@ COMMIT
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
+    os.environ["AWG_MTPROTO_INSTALLED"] = "0"
+    os.environ["AWG_UI_TLS_MODE"] = "letsencrypt"
     reserved = set(reserved_tcp_ports())
+    assert reserved == {80, 443}
     assert firewall_split_active("ens4", True, "ens3", "192.168.0.84", "192.168.0.109")
     assert firewall_split_active("eth0", True, "eth0", "192.168.0.84", "192.168.0.109")
     assert not firewall_split_active("eth0", True, "eth0", "192.168.0.84", "192.168.0.84")
@@ -622,6 +631,7 @@ COMMIT
     )
     assert eg == [22]
     assert reserved.issubset(set(ing))
+    assert 5000 not in ing
     eg, ing = effective_fw_ports(
         "eth0", True, "eth0", [22, 80, 443, 5000, 5001], [22], "10.0.0.2", "10.0.0.3"
     )
@@ -630,7 +640,12 @@ COMMIT
     eg, ing = effective_fw_ports("eth0", False, "eth0", [22], [22], "10.0.0.2", "10.0.0.2")
     assert reserved.issubset(set(eg))
     closed = closed_egress_session_ports([22], True)
-    assert 5000 in closed and 443 in closed and 22 not in closed
+    assert 443 in closed and 5001 in closed and 22 not in closed
+    os.environ["AWG_MTPROTO_INSTALLED"] = "1"
+    reserved_mt = set(reserved_tcp_ports())
+    assert reserved_mt == {80, 443, 5000}
+    closed_mt = closed_egress_session_ports([22], True)
+    assert 5000 in closed_mt and 443 in closed_mt
     assert closed_egress_session_ports([22], False) == []
     print("self-test ok")
 

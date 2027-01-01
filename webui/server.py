@@ -28,6 +28,13 @@ from urllib.parse import parse_qs, quote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import admins as panel_admins
 
+_fw_lib = Path(__file__).resolve().parent.parent / "lib"
+if _fw_lib.is_dir() and str(_fw_lib) not in sys.path:
+    sys.path.insert(0, str(_fw_lib))
+if Path("/usr/local/sbin/awg_uplink_fw_services.py").is_file() and "/usr/local/sbin" not in sys.path:
+    sys.path.insert(0, "/usr/local/sbin")
+import awg_uplink_fw_services as fwsvc
+
 
 def _require_env(name: str) -> str:
     v = os.environ.get(name, "").strip()
@@ -2628,51 +2635,22 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return self._send_json(200, payload)
 
     def _default_iface_firewall(self) -> dict:
-        return {"enabled": True, "egress_tcp_ports": [22], "ingress_tcp_ports": [22, 80, 443, 5000, 5001]}
+        return fwsvc.compose_firewall({"enabled": True, "egress_tcp_ports": [22], "ingress_tcp_ports": [22]})
 
     def _ntfy_port(self) -> int:
-        raw = os.environ.get("AWG_UI_NTFY_PORT", "").strip()
-        if not raw:
-            env_path = Path(self._webui_cfg_dir()) / "webui.env"
-            if env_path.exists():
-                for line in env_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if line.startswith("AWG_UI_NTFY_PORT="):
-                        raw = line.split("=", 1)[1].strip().strip('"').strip("'")
-                        break
-        if raw:
-            try:
-                n = int(raw)
-                if 1 <= n <= 65535:
-                    return n
-            except ValueError:
-                pass
-        return 5001
+        return fwsvc.ntfy_port()
 
     def _mask_port(self) -> int:
-        raw = (os.environ.get("AWG_UI_MASK_PORT") or "").strip()
-        if not raw:
-            env_path = Path(self._webui_cfg_dir()) / "webui.env"
-            if env_path.exists():
-                for line in env_path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if line.startswith("AWG_UI_MASK_PORT="):
-                        raw = line.split("=", 1)[1].strip().strip('"').strip("'")
-                        break
-        if raw:
-            try:
-                n = int(raw)
-                if 1 <= n <= 65535:
-                    return n
-            except ValueError:
-                pass
-        return 5000
+        return fwsvc.stored_panel_port_after_mtproto()
+
+    def _panel_port(self) -> int:
+        return fwsvc.panel_https_port()
 
     def _panel_https_url(self, host: str) -> str:
         name = str(host or "").strip()
         if not name:
             return ""
-        return f"https://{name}:{self._mask_port()}/"
+        return f"https://{name}:{self._panel_port()}/"
 
     def _ingress_reopen_host(self, iface: dict) -> str:
         cfg = iface if isinstance(iface, dict) else {}
@@ -2694,7 +2672,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return str(cfg.get("ingress_ip") or "").strip() or public_ip or domain
 
     def _reserved_tcp_ports(self) -> list[int]:
-        return sorted({80, 443, self._mask_port(), self._ntfy_port()})
+        return fwsvc.reserved_tcp_ports()
 
     @staticmethod
     def _strip_reserved_ports(ports: list[int], reserved: set[int]) -> list[int]:
@@ -2718,63 +2696,38 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         return True
 
     def _iface_firewall_for_response(self, cfg: dict) -> dict:
-        base = self._default_iface_firewall()
         fw = cfg.get("firewall") if isinstance(cfg.get("firewall"), dict) else {}
-        eg = fw.get("egress_tcp_ports")
-        ing = fw.get("ingress_tcp_ports")
-        out = dict(base)
-        if "enabled" in fw:
-            out["enabled"] = self._coerce_firewall_enabled(fw.get("enabled"))
-        if isinstance(eg, list) and eg and all(isinstance(x, int) and 1 <= x <= 65535 for x in eg):
-            out["egress_tcp_ports"] = sorted(set(eg))
-        if isinstance(ing, list) and ing and all(isinstance(x, int) and 1 <= x <= 65535 for x in ing):
-            out["ingress_tcp_ports"] = sorted(set(ing))
-        reserved = self._reserved_tcp_ports()
-        reserved_set = set(reserved)
-        apply_on = self._firewall_reserved_apply_on(cfg if isinstance(cfg, dict) else {})
-        out["reserved_tcp_ports"] = reserved
-        out["reserved_apply_on"] = apply_on
-        if apply_on == "ingress":
-            out["egress_tcp_ports"] = self._strip_reserved_ports(out["egress_tcp_ports"], reserved_set)
-            out["ingress_tcp_ports"] = self._strip_reserved_ports(out["ingress_tcp_ports"], reserved_set)
-        else:
-            combined = sorted(set(out["egress_tcp_ports"]) | set(out["ingress_tcp_ports"]))
-            out["egress_tcp_ports"] = self._strip_reserved_ports(combined, reserved_set)
-            out["ingress_tcp_ports"] = []
-        return out
+        split = _iface_split_active(cfg if isinstance(cfg, dict) else {})
+        enabled = self._coerce_firewall_enabled(fw.get("enabled", True))
+        return fwsvc.firewall_payload(fw, split=split, fw_enabled=enabled)
 
     def _merge_iface_firewall_save(self, prev: dict, fw_body) -> dict:
         prev_cfg = prev if isinstance(prev, dict) else {}
-        cur = self._iface_firewall_for_response(prev_cfg)
+        prev_fw = prev_cfg.get("firewall") if isinstance(prev_cfg.get("firewall"), dict) else {}
+        cur = fwsvc.compose_firewall(prev_fw)
         if not isinstance(fw_body, dict):
             return self._store_iface_firewall_effective(prev_cfg, cur)
-        eg = self._parse_dns_tcp_ports(fw_body.get("egress_tcp_ports"))
-        ing = self._parse_dns_tcp_ports(fw_body.get("ingress_tcp_ports"))
-        if eg is not None:
-            cur["egress_tcp_ports"] = eg
-        if ing is not None:
-            cur["ingress_tcp_ports"] = ing
         if "enabled" in fw_body:
             cur["enabled"] = self._coerce_firewall_enabled(fw_body.get("enabled"))
+        if isinstance(fw_body.get("services"), dict):
+            cur["services"] = fw_body.get("services")
+        extra_eg = fw_body.get("extra_egress_tcp_ports", fw_body.get("egress_tcp_ports"))
+        extra_ing = fw_body.get("extra_ingress_tcp_ports", fw_body.get("ingress_tcp_ports"))
+        if extra_eg is not None:
+            cur["extra_egress_tcp_ports"] = extra_eg
+            cur.pop("egress_tcp_ports", None)
+        if extra_ing is not None:
+            cur["extra_ingress_tcp_ports"] = extra_ing
+            cur.pop("ingress_tcp_ports", None)
         return self._store_iface_firewall_effective(prev_cfg, cur)
 
     def _store_iface_firewall_effective(self, iface_cfg: dict, fw: dict) -> dict:
-        """Добавляет зарезервированные порты в списки для interfaces.json / UFW."""
-        reserved = self._reserved_tcp_ports()
-        apply_on = self._firewall_reserved_apply_on(iface_cfg)
-        out = {
-            "enabled": fw.get("enabled", True),
-            "egress_tcp_ports": list(fw.get("egress_tcp_ports") or []),
-            "ingress_tcp_ports": list(fw.get("ingress_tcp_ports") or []),
-        }
-        if apply_on == "ingress":
-            out["egress_tcp_ports"] = self._strip_reserved_ports(out["egress_tcp_ports"], set(reserved))
-            out["ingress_tcp_ports"] = self._union_reserved_ports(out["ingress_tcp_ports"], reserved)
-        else:
-            merged = sorted(set(out["egress_tcp_ports"]) | set(out["ingress_tcp_ports"]))
-            out["egress_tcp_ports"] = self._union_reserved_ports(merged, reserved)
-            out["ingress_tcp_ports"] = self._strip_reserved_ports(out["ingress_tcp_ports"], set(reserved))
-        return out
+        """Собирает службы и дополнительные порты для interfaces.json / UFW."""
+        composed = fwsvc.compose_firewall(fw, enabled=fw.get("enabled", True) if isinstance(fw, dict) else True)
+        if not _iface_split_active(iface_cfg if isinstance(iface_cfg, dict) else {}):
+            merged = sorted(set(composed["egress_tcp_ports"]) | set(composed["ingress_tcp_ports"]))
+            composed["egress_tcp_ports"] = merged
+        return composed
 
     def _webui_cfg_dir(self) -> str:
         return os.environ.get("AWG_WEBUI_CFG_DIR", "/etc/awg-uplink-webui")
@@ -4143,7 +4096,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "--mode",
             mode,
             "--mask-port",
-            str(self._mask_port()),
+            str(self._panel_port()),
             "--ntfy-port",
             str(self._ntfy_port()),
         ]
@@ -4468,6 +4421,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         os.chmod("/usr/local/sbin/awg-uplink-dns-refresh.py", 0o755)
         shutil.copyfile(fw_py, "/usr/local/sbin/awg-uplink-firewall-apply.py")
         os.chmod("/usr/local/sbin/awg-uplink-firewall-apply.py", 0o755)
+        fw_svc_py = str(root / "lib" / "awg_uplink_fw_services.py")
+        if Path(fw_svc_py).is_file():
+            shutil.copyfile(fw_svc_py, "/usr/local/sbin/awg_uplink_fw_services.py")
+            os.chmod("/usr/local/sbin/awg_uplink_fw_services.py", 0o644)
         shutil.copyfile(amn_watch_py, "/usr/local/sbin/awg-uplink-amnezia-dns-watch.py")
         os.chmod("/usr/local/sbin/awg-uplink-amnezia-dns-watch.py", 0o755)
         shutil.copyfile(amn_watch_unit, "/etc/systemd/system/awg-uplink-amnezia-dns-watch.service")
@@ -5453,6 +5410,199 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             st = _ASYNC_OPS.get(task_id)
             return dict(st) if isinstance(st, dict) else None
 
+    def _tcp_port_listening(self, port: int) -> bool:
+        return int(port) in fwsvc.listening_tcp_ports()
+
+    def _wait_tcp_port(self, port: int, timeout: float = 12.0) -> bool:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self._tcp_port_listening(port):
+                return True
+            time.sleep(0.3)
+        return self._tcp_port_listening(port)
+
+    def _apply_panel_listen(self, port: int, keep_port: int | None = None) -> None:
+        access = _load_access_config()
+        domain = _access_domain_value(access)
+        self._apply_access_tls_on_port(domain, port, keep_port)
+        if not self._wait_tcp_port(port):
+            raise RuntimeError(f"панель не начала слушать порт {port}")
+
+    def _apply_access_tls_on_port(self, domain: str, port: int, keep_port: int | None = None) -> dict:
+        script = "/usr/local/sbin/awg-webui-tls-apply.sh"
+        if not Path(script).is_file():
+            alt = Path(__file__).resolve().parent.parent / "lib" / "awg-webui-tls-apply.sh"
+            script = str(alt) if alt.is_file() else script
+        if not Path(script).is_file():
+            raise RuntimeError("скрипт выпуска сертификата не найден")
+        if domain:
+            mode = "letsencrypt"
+            tls_domain = domain
+        else:
+            mode = "self-signed"
+            tls_domain = "wb.ru"
+        cmd = [
+            "bash",
+            script,
+            "--domain",
+            tls_domain,
+            "--mode",
+            mode,
+            "--mask-port",
+            str(int(port)),
+            "--ntfy-port",
+            str(self._ntfy_port()),
+        ]
+        if keep_port and int(keep_port) != int(port):
+            cmd.extend(["--keep-port", str(int(keep_port))])
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180.0)
+        if proc.returncode != 0:
+            raise RuntimeError((proc.stderr or proc.stdout or "не удалось применить порт панели").strip())
+        return {"ok": True}
+
+    def _write_ssh_port(self, ports: list[int]) -> None:
+        uniq = []
+        for port in ports:
+            n = int(port)
+            if n not in uniq:
+                uniq.append(n)
+        if not uniq:
+            raise RuntimeError("порт SSH не задан")
+        sshd_dir = Path("/etc/ssh/sshd_config.d")
+        sshd_dir.mkdir(parents=True, exist_ok=True)
+        sshd_path = sshd_dir / "99-awg-uplink-ssh-port.conf"
+        sshd_path.write_text("".join(f"Port {n}\n" for n in uniq), encoding="utf-8")
+        sock_dir = Path("/etc/systemd/system/ssh.socket.d")
+        sock_dir.mkdir(parents=True, exist_ok=True)
+        lines = ["[Socket]\n", "ListenStream=\n"]
+        for n in uniq:
+            lines.append(f"ListenStream=0.0.0.0:{n}\n")
+            lines.append(f"ListenStream=[::]:{n}\n")
+        (sock_dir / "awg-uplink-ssh-port.conf").write_text("".join(lines), encoding="utf-8")
+        _run(["systemctl", "daemon-reload"], timeout=10.0)
+        rc, out, err = _run(["systemctl", "restart", "ssh.socket"], timeout=20.0)
+        if rc != 0:
+            _run(["systemctl", "restart", "ssh"], timeout=20.0)
+            _run(["systemctl", "restart", "sshd"], timeout=20.0)
+
+    def _apply_ssh_port(self, new_port: int) -> None:
+        old_port = fwsvc.ssh_port()
+        new_port = int(new_port)
+        if new_port == old_port:
+            return
+        if new_port in {80, 443, self._panel_port(), self._ntfy_port(), self._mask_port()}:
+            raise RuntimeError("порт SSH совпадает с другой службой")
+        self._write_ssh_port([old_port, new_port])
+        if not self._wait_tcp_port(new_port):
+            self._write_ssh_port([old_port])
+            raise RuntimeError(f"SSH не начал слушать порт {new_port}")
+        self._write_ssh_port([new_port])
+        if not self._wait_tcp_port(new_port):
+            raise RuntimeError(f"SSH не остался на порту {new_port}")
+
+    def _apply_ntfy_port(self, new_port: int) -> None:
+        old = self._ntfy_port()
+        if int(new_port) == old:
+            return
+        self._set_webui_env_key("AWG_UI_NTFY_PORT", str(int(new_port)))
+        os.environ["AWG_UI_NTFY_PORT"] = str(int(new_port))
+        access = _load_access_config()
+        self._apply_access_tls(_access_domain_value(access))
+        if not self._wait_tcp_port(int(new_port)):
+            self._set_webui_env_key("AWG_UI_NTFY_PORT", str(old))
+            raise RuntimeError(f"уведомления не начали слушать порт {new_port}")
+        self._ensure_ntfy_public_url_synced()
+
+    def _apply_panel_port_change(self, new_port: int) -> tuple[int, int]:
+        old = self._panel_port()
+        new_port = int(new_port)
+        if new_port == old:
+            return old, new_port
+        if not fwsvc.mtproto_installed():
+            raise RuntimeError("пока MTProto не установлен, панель остаётся на порту 443")
+        self._apply_panel_listen(new_port, keep_port=old)
+        self._set_webui_env_key("AWG_UI_MASK_PORT", str(new_port))
+        self._set_webui_env_key("AWG_UI_PANEL_PORT", str(new_port))
+        os.environ["AWG_UI_MASK_PORT"] = str(new_port)
+        os.environ["AWG_UI_PANEL_PORT"] = str(new_port)
+        self._apply_panel_listen(new_port)
+        cfg_path = self._mtproto_config_path()
+        if Path(cfg_path).is_file() and not _mtproto_web_is_on(_read_text(cfg_path, "")):
+            text = _upsert_mtproto_censorship_cfg(_read_text(cfg_path, ""), "", new_port)
+            self._write_mtproto_cfg(cfg_path, text)
+            _run(["systemctl", "restart", self._mtproto_service_name()], timeout=30.0)
+        return old, new_port
+
+    def _apply_mtproto_port_change(self, new_port: int) -> None:
+        if not fwsvc.mtproto_installed():
+            return
+        old = fwsvc.mtproto_public_port()
+        new_port = int(new_port)
+        if new_port == old:
+            return
+        cfg_path = self._mtproto_config_path()
+        text = _read_text(cfg_path, "")
+        text = _toml_merge_keys_in_section(text, "server", {"port": str(new_port), "public_port": str(new_port)})
+        self._write_mtproto_cfg(cfg_path, text)
+        rc, out, err, _action = _reload_or_restart_service(
+            self._mtproto_service_name(),
+            reload_timeout=8.0,
+            restart_timeout=20.0,
+            force_restart=True,
+        )
+        if rc != 0 or not self._wait_tcp_port(new_port):
+            raise RuntimeError((err or out or f"MTProto не начал слушать порт {new_port}").strip())
+
+    def _requested_service_port(self, fw_body, service_id: str, current: int) -> int:
+        if not isinstance(fw_body, dict):
+            return current
+        ports = fw_body.get("ports") if isinstance(fw_body.get("ports"), dict) else {}
+        raw = ports.get(service_id, current)
+        try:
+            n = int(raw)
+        except (TypeError, ValueError):
+            raise RuntimeError(f"некорректный порт службы {service_id}")
+        if not (1 <= n <= 65535):
+            raise RuntimeError(f"некорректный порт службы {service_id}")
+        return n
+
+    def _apply_firewall_service_ports(self, fw_body) -> dict:
+        old_panel = self._panel_port()
+        panel_port = self._requested_service_port(fw_body, "panel", old_panel)
+        ntfy_port = self._requested_service_port(fw_body, "notifications", self._ntfy_port())
+        ssh_port = self._requested_service_port(fw_body, "ssh", fwsvc.ssh_port())
+        mt_port = self._requested_service_port(fw_body, "mtproto", fwsvc.mtproto_public_port())
+        chosen = [80, panel_port, ntfy_port, ssh_port]
+        if fwsvc.mtproto_installed():
+            chosen.append(mt_port)
+        if len(chosen) != len(set(chosen)):
+            raise RuntimeError("две службы не могут получить один порт")
+        self._apply_ssh_port(ssh_port)
+        self._apply_ntfy_port(ntfy_port)
+        if fwsvc.mtproto_installed():
+            self._apply_mtproto_port_change(mt_port)
+            self._apply_panel_port_change(panel_port)
+        new_panel = self._panel_port()
+        return {"old_panel_port": old_panel, "new_panel_port": new_panel}
+
+    def _move_panel_for_mtproto_install(self) -> dict:
+        old_port = self._panel_port()
+        new_port = self._mask_port()
+        if old_port == new_port and fwsvc.mtproto_installed():
+            return {"old_panel_port": old_port, "new_panel_port": new_port}
+        self._set_webui_env_key("AWG_UI_PANEL_PORT", str(new_port))
+        os.environ["AWG_UI_PANEL_PORT"] = str(new_port)
+        self._apply_panel_listen(new_port, keep_port=old_port)
+        self._restart_awg_uplink_firewall()
+        self._apply_panel_listen(new_port)
+        return {"old_panel_port": old_port, "new_panel_port": new_port}
+
+    def _restore_panel_before_mtproto(self) -> None:
+        self._set_webui_env_key("AWG_UI_PANEL_PORT", "")
+        os.environ.pop("AWG_UI_PANEL_PORT", None)
+        self._apply_panel_listen(fwsvc.DEFAULT_PANEL_BEFORE_MTPROTO)
+        self._restart_awg_uplink_firewall()
+
     def _op_net_routing_save(self, body: dict) -> dict:
         prev = self._load_iface_config()
         cfg = {
@@ -5479,6 +5629,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         ok, err = self._validate_iface_cfg(cfg)
         if not ok:
             raise RuntimeError(err)
+        port_change = self._apply_firewall_service_ports(body.get("firewall"))
         cfg["egress_gw"] = self._normalize_gateway(cfg["egress_dev"], cfg["egress_ip"], cfg["egress_gw"])
         cfg["ingress_gw"] = self._normalize_gateway(
             cfg["ingress_dev"] or cfg["egress_dev"], cfg["ingress_ip"], cfg["ingress_gw"]
@@ -5524,7 +5675,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             reopen_url = self._panel_https_url(reopen_host)
             resp["reopen_required"] = True
             resp["reopen_url"] = reopen_url
-            resp["reopen_message"] = "Вход на egress закрыт. Откройте панель снова по адресу ingress."
+            resp["reopen_message"] = (
+                "Роли ingress и egress изменены. Эта вкладка больше не является входом. "
+                "Откройте панель снова по адресу ingress: " + reopen_url
+            )
+        if port_change.get("old_panel_port") != port_change.get("new_panel_port"):
+            resp["panel_reconnect"] = True
+            resp["old_panel_port"] = port_change.get("old_panel_port")
+            resp["new_panel_port"] = port_change.get("new_panel_port")
         mt_extra = self._maybe_sync_mtproto_after_iface_change()
         if mt_extra:
             resp["mtproto_sync_warning"] = mt_extra
@@ -5605,10 +5763,16 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _run_mtproto_install_worker(self, action: str):
         installer = "/usr/local/sbin/awg-mtproto-install.sh"
         self._set_mtproto_install_status(phase="install", error="", warnings=[], ok=None)
+        moved = None
         try:
+            moved = self._move_panel_for_mtproto_install()
             rc, out, err = _run([installer], timeout=1800.0)
             if rc != 0:
                 msg = (err or out or "mtproto install failed").strip()
+                try:
+                    self._restore_panel_before_mtproto()
+                except Exception:
+                    pass
                 self._set_mtproto_install_status(
                     running=False,
                     finished_at=int(time.time()),
@@ -5628,6 +5792,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             sync = self._sync_mtproto_derived_config(apply_upstream=True)
             if not sync.get("ok"):
                 msg = str(sync.get("error", "")).strip() or "mtproto sync failed"
+                if not fwsvc.mtproto_installed():
+                    try:
+                        self._restore_panel_before_mtproto()
+                    except Exception:
+                        pass
                 self._set_mtproto_install_status(
                     running=False,
                     finished_at=int(time.time()),
@@ -5648,15 +5817,25 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 except Exception as ex:
                     warnings.append(str(ex).strip() or "не удалось оставить обложку на домене WEB-прокси")
 
-            self._set_mtproto_install_status(
-                running=False,
-                finished_at=int(time.time()),
-                ok=True,
-                error="",
-                warnings=warnings,
-                phase="done",
-            )
+            done = {
+                "running": False,
+                "finished_at": int(time.time()),
+                "ok": True,
+                "error": "",
+                "warnings": warnings,
+                "phase": "done",
+            }
+            if isinstance(moved, dict):
+                done["old_panel_port"] = moved.get("old_panel_port")
+                done["new_panel_port"] = moved.get("new_panel_port")
+                done["panel_reconnect"] = moved.get("old_panel_port") != moved.get("new_panel_port")
+            self._set_mtproto_install_status(**done)
         except Exception as ex:
+            try:
+                if not fwsvc.mtproto_installed():
+                    self._restore_panel_before_mtproto()
+            except Exception:
+                pass
             self._set_mtproto_install_status(
                 running=False,
                 finished_at=int(time.time()),
@@ -5719,16 +5898,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         censor_now = parsed_now.get("censorship", {}) if isinstance(parsed_now.get("censorship", {}), dict) else {}
         env_domain = _access_domain_value() or _read_webui_env_value("AWG_UI_DOMAIN", "").strip()
         domain_for_mask = env_domain or str(censor_now.get("tls_domain", "") or "").strip()
-        env_mask_port = str(os.environ.get("AWG_UI_MASK_PORT", "") or "").strip()
         # WEB-режим mtbuddy принимает только локальный masking на 8443. Пока он включён,
         # панель на своём порту остаётся сайтом управления и не перехватывает mask_port.
         if _mtproto_web_is_on(new_text):
             mask_port_for_mask = _MTPROTO_WEB_MASK_PORT
         else:
-            try:
-                mask_port_for_mask = int(env_mask_port) if env_mask_port else int(censor_now.get("mask_port", 5000) or 5000)
-            except Exception:
-                mask_port_for_mask = 5000
+            mask_port_for_mask = self._mask_port()
         new_text = _upsert_mtproto_censorship_cfg(new_text, domain_for_mask, mask_port_for_mask)
         pub = _access_public_ip_value(iface) or _mtproto_public_ip_from_iface(iface)
         mid = self._derive_middle_proxy_nat_ip(iface, mode)
@@ -5870,11 +6045,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         text = _read_text(cfg_path, "")
         if not text.strip():
             return
-        env_mask = str(os.environ.get("AWG_UI_MASK_PORT", "") or "").strip()
-        try:
-            port = int(env_mask) if env_mask else 5000
-        except Exception:
-            port = 5000
+        port = self._mask_port()
         text = _upsert_toml_section_values(text, "web", {"enabled": "false", "only": "false"})
         text = _upsert_mtproto_censorship_cfg(text, "", port)
         self._write_mtproto_cfg(cfg_path, text)

@@ -203,6 +203,7 @@ rm -f -- \
 	/usr/local/sbin/awg-uplink-amnezia-dns-watch.py \
 	/usr/local/sbin/awg-uplink-dns-transport-lock.py \
 	/usr/local/sbin/awg-uplink-firewall-apply.py \
+	/usr/local/sbin/awg_uplink_fw_services.py \
 	/usr/local/sbin/awg-mtproto-install.sh \
 	/usr/local/sbin/awg-ntfy-install.sh \
 	/usr/local/sbin/awg-ntfy-notify.py \

@@ -7,7 +7,7 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270101-1" />
+    <link rel="stylesheet" href="./styles.css?v=20270101-2" />
     <link rel="stylesheet" href="./admin-shell.css?v=20261230-4" />
   </head>
   <body>
@@ -309,18 +309,15 @@
                 </div>
               </div>
               <p class="iface-fw-reserved-note" id="ifaceFwReservedNote"></p>
-              <p class="iface-fw-reserved-ports">
-                Всегда открыты (нельзя удалить):
-                <span class="iface-fw-reserved-list" id="ifaceFwReservedPorts"></span>
-              </p>
+              <div class="iface-fw-services" id="ifaceFwServices"></div>
               <div class="row">
                 <div class="field">
-                  <label for="ifaceFwEgressPorts">Дополнительные порты TCP на egress</label>
-                  <input id="ifaceFwEgressPorts" type="text" placeholder="22" />
+                  <label for="ifaceFwEgressPorts">Другие порты TCP на egress</label>
+                  <input id="ifaceFwEgressPorts" type="text" placeholder="" />
                 </div>
                 <div class="field" id="ifaceFwIngressField">
-                  <label for="ifaceFwIngressPorts">Дополнительные порты TCP на ingress</label>
-                  <input id="ifaceFwIngressPorts" type="text" placeholder="22" />
+                  <label for="ifaceFwIngressPorts">Другие порты TCP на ingress</label>
+                  <input id="ifaceFwIngressPorts" type="text" placeholder="" />
                 </div>
               </div>
             </div>
@@ -331,9 +328,11 @@
             <button class="btn" type="button" id="netplanOpenBtn">Правка netplan</button>
             <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
           </div>
-          <p class="iface-reopen-notice" id="ifaceReopenNotice" hidden>
-            <a id="ifaceReopenLink" href="#" hidden></a>
-          </p>
+          <div class="iface-reopen-notice" id="ifaceReopenNotice" hidden role="alert">
+            <p id="ifaceReopenText"></p>
+            <p>Ожидаемый адрес ingress: <a id="ifaceReopenLink" href="#"></a></p>
+          </div>
+          <p class="iface-reopen-notice" id="ifacePanelMoveError" hidden role="alert"></p>
 
           </div>
 
@@ -1610,7 +1609,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270101-1"></script>
+    <script src="./app.js?v=20270101-2"></script>
   </body>
 </html>
 

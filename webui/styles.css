@@ -623,11 +623,69 @@ body::before {
   color: rgba(255, 255, 255, 0.72);
 }
 
+.iface-fw-services {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.iface-fw-service {
+  display: grid;
+  grid-template-columns: minmax(110px, 1.1fr) 88px 92px 92px minmax(180px, 1.6fr);
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+.iface-fw-service__name {
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.iface-fw-service__port {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.iface-fw-service__status {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+@media (max-width: 860px) {
+  .iface-fw-service {
+    grid-template-columns: 1fr 88px;
+  }
+}
+
+.iface-fw-service__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
 .iface-reopen-notice {
   margin: 12px 0 0;
-  font-size: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(243, 212, 138, 0.55);
+  border-radius: 10px;
+  font-size: 15px;
   line-height: 1.45;
   color: #f3d48a;
+}
+
+.iface-reopen-notice p {
+  margin: 0 0 6px;
+}
+
+.iface-reopen-notice p:last-child {
+  margin: 0;
 }
 
 .iface-reopen-notice a {

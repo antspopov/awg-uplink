@@ -165,6 +165,7 @@ post_update_refresh_services() {
       log "tunnel-manage apply: предупреждение (код выхода не 0)"
     fi
   fi
+  apply_panel_https_listen
   local unit
   for unit in \
     awg-webui-ifaces.service \
@@ -342,7 +343,9 @@ prepare_unattended_webui_settings() {
 }
 
 login_url() {
-  python3 - "$CFG_DIR" "$WEBUI_MASK_PORT" "$WEBUI_DOMAIN" "$USE_LETSENCRYPT" <<'PY'
+  local port
+  port=$(panel_listen_port)
+  python3 - "$CFG_DIR" "$port" "$WEBUI_DOMAIN" "$USE_LETSENCRYPT" <<'PY'
 import ipaddress, json, subprocess, sys
 from pathlib import Path
 
@@ -397,16 +400,57 @@ print(f"https://{host}:{port}/")
 PY
 }
 
+panel_listen_port() {
+  local helper="$LIB_SRC/awg_uplink_fw_services.py"
+  if [[ -f /opt/awg-uplink/lib/awg_uplink_fw_services.py ]]; then
+    helper=/opt/awg-uplink/lib/awg_uplink_fw_services.py
+  elif [[ -f /usr/local/sbin/awg_uplink_fw_services.py ]]; then
+    helper=/usr/local/sbin/awg_uplink_fw_services.py
+  fi
+  AWG_WEBUI_CFG_DIR="$CFG_DIR" python3 - "$helper" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("awg_uplink_fw_services", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(mod.panel_https_port())
+PY
+}
+
+apply_panel_https_listen() {
+  local mode=self-signed
+  local domain=""
+  local tls=""
+  local port=""
+  local script=/usr/local/sbin/awg-webui-tls-apply.sh
+  [[ -x "$script" ]] || script="$LIB_SRC/awg-webui-tls-apply.sh"
+  [[ -f "$script" ]] || return 0
+  tls=$(read_env_file_value "$CFG_DIR/webui.env" "AWG_UI_TLS_MODE" || true)
+  domain=$(read_env_file_value "$CFG_DIR/webui.env" "AWG_UI_DOMAIN" || true)
+  tls=$(printf '%s' "$tls" | tr '[:upper:]' '[:lower:]')
+  if [[ "$tls" == "letsencrypt" || "$tls" == "le" ]] && [[ -n "$domain" ]]; then
+    mode=letsencrypt
+  else
+    domain=${domain:-wb.ru}
+  fi
+  port=$(panel_listen_port)
+  [[ -n "$port" ]] || return 0
+  bash "$script" --domain "$domain" --mode "$mode" \
+    --mask-port "$port" --ntfy-port "$WEBUI_NTFY_PORT" \
+    || log "warning: panel HTTPS listen was not applied"
+}
+
 configure_nginx_reverse_proxy() {
   local mode=self-signed
   local script="$LIB_SRC/awg-webui-tls-apply.sh"
+  local port
   [[ $USE_LETSENCRYPT -eq 1 ]] && mode=letsencrypt
   if [[ -x /usr/local/sbin/awg-webui-tls-apply.sh ]]; then
     script=/usr/local/sbin/awg-webui-tls-apply.sh
   fi
   [[ -f "$script" ]] || die "missing TLS apply script"
+  port=$(panel_listen_port)
   bash "$script" --domain "$WEBUI_DOMAIN" --mode "$mode" \
-    --mask-port "$WEBUI_MASK_PORT" --ntfy-port "$WEBUI_NTFY_PORT"
+    --mask-port "$port" --ntfy-port "$WEBUI_NTFY_PORT"
 }
 
 print_final_summary() {
@@ -995,6 +1039,7 @@ install -m 755 "$LIB_SRC/awg-uplink-dns-refresh.py" "$APP_ROOT/lib/awg-uplink-dn
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-dns-watch.py" "$APP_ROOT/lib/awg-uplink-amnezia-dns-watch.py"
 install -m 755 "$LIB_SRC/awg-uplink-dns-transport-lock.py" "$APP_ROOT/lib/awg-uplink-dns-transport-lock.py"
 install -m 755 "$LIB_SRC/awg-uplink-firewall-apply.py" "$APP_ROOT/lib/awg-uplink-firewall-apply.py"
+install -m 644 "$LIB_SRC/awg_uplink_fw_services.py" "$APP_ROOT/lib/awg_uplink_fw_services.py"
 [[ -f "$LIB_SRC/awg-uplink-tunnel-manage.py" ]] && install -m 755 "$LIB_SRC/awg-uplink-tunnel-manage.py" "$APP_ROOT/lib/awg-uplink-tunnel-manage.py"
 install -m 755 "$LIB_SRC/awg-mtproto-install.sh" "$APP_ROOT/lib/awg-mtproto-install.sh"
 install -m 755 "$LIB_SRC/awg-ntfy-install.sh" "$APP_ROOT/lib/awg-ntfy-install.sh"
@@ -1026,6 +1071,7 @@ install -m 755 "$LIB_SRC/awg-uplink-dns-refresh.py" /usr/local/sbin/awg-uplink-d
 install -m 755 "$LIB_SRC/awg-uplink-amnezia-dns-watch.py" /usr/local/sbin/awg-uplink-amnezia-dns-watch.py
 install -m 755 "$LIB_SRC/awg-uplink-dns-transport-lock.py" /usr/local/sbin/awg-uplink-dns-transport-lock.py
 install -m 755 "$LIB_SRC/awg-uplink-firewall-apply.py" /usr/local/sbin/awg-uplink-firewall-apply.py
+install -m 644 "$LIB_SRC/awg_uplink_fw_services.py" /usr/local/sbin/awg_uplink_fw_services.py
 [[ -f "$LIB_SRC/awg-uplink-tunnel-manage.py" ]] && install -m 755 "$LIB_SRC/awg-uplink-tunnel-manage.py" /usr/local/sbin/awg-uplink-tunnel-manage.py
 install -m 755 "$LIB_SRC/awg-mtproto-install.sh" /usr/local/sbin/awg-mtproto-install.sh
 install -m 755 "$LIB_SRC/awg-ntfy-install.sh" /usr/local/sbin/awg-ntfy-install.sh
@@ -1149,7 +1195,7 @@ if [[ ! -f "$CFG_DIR/dns.json" ]]; then
   "firewall": {
     "enabled": true,
     "egress_tcp_ports": [22],
-    "ingress_tcp_ports": [22, 80, 443, 5000, 5001]
+    "ingress_tcp_ports": [22, 80, 443, 5001]
   },
   "amnezia_dns_watch_enabled": true,
   "amnezia_dns_container": "amnezia-dns",
