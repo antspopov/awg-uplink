@@ -566,27 +566,180 @@ add_amnezia_apt_debian() {
 }
 
 add_amnezia_apt_ubuntu() {
-  apt-get install -y software-properties-common gnupg2 "linux-headers-$(uname -r)" 2>/dev/null \
-    || apt-get install -y software-properties-common gnupg2
+  apt-get install -y software-properties-common gnupg2
   add-apt-repository -y ppa:amnezia/ppa
+}
+
+# DKMS needs /lib/modules/$(uname -r)/build. That path is a symlink into
+# /usr/src/linux-headers-$(uname -r). dpkg can still say the headers package is
+# installed after those files disappeared, and apt may no longer offer that ABI.
+kernel_headers_build_ready() {
+  local build="/lib/modules/$(uname -r)/build"
+  [[ -f "${build}/Makefile" ]]
+}
+
+amneziawg_kmod_visible() {
+  modprobe -n amneziawg &>/dev/null
+}
+
+kernel_headers_package_installed() {
+  local pkg=$1
+  dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'
+}
+
+kernel_headers_package_version() {
+  local pkg=$1 ver=""
+  ver=$(dpkg-query -W -f='${Version}' "$pkg" 2>/dev/null || true)
+  if [[ -z "$ver" ]]; then
+    ver=$(dpkg-query -W -f='${Version}' "linux-image-$(uname -r)" 2>/dev/null || true)
+  fi
+  printf '%s' "$ver"
+}
+
+kernel_headers_common_package() {
+  local kver hdr depends pkg
+  kver=$(uname -r)
+  hdr="linux-headers-${kver}"
+  depends=$(dpkg-query -W -f='${Depends}' "$hdr" 2>/dev/null || true)
+  if [[ -z "$depends" ]]; then
+    depends=$(apt-cache show "$hdr" 2>/dev/null | awk -F': ' '/^Depends:/{print $2; exit}')
+  fi
+  pkg=$(printf '%s\n' "$depends" | tr ',' '\n' | awk '{print $1}' | grep -E '^linux-headers-' | grep -vx "$hdr" | head -1 || true)
+  if [[ -z "$pkg" && "$kver" == *-* ]]; then
+    pkg="linux-headers-${kver%-*}"
+  fi
+  printf '%s' "$pkg"
+}
+
+apt_offers_package() {
+  local pkg=$1
+  apt-cache madison "$pkg" 2>/dev/null | grep -q .
+}
+
+download_url_to_file() {
+  local url=$1 dest=$2
+  if command -v curl >/dev/null 2>&1; then
+    curl -fL --retry 5 --retry-delay 3 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$dest" "$url"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -O "$dest" "$url"
+  else
+    return 1
+  fi
+}
+
+install_ubuntu_headers_debs_from_launchpad() {
+  local hdr=$1 common=$2 hdr_ver common_ver arch tmp deb_hdr deb_common url
+  hdr_ver=$(kernel_headers_package_version "$hdr")
+  [[ -n "$hdr_ver" ]] || return 1
+  hdr_ver=${hdr_ver#*:}
+  arch=$(dpkg --print-architecture)
+  tmp=$(mktemp -d)
+  deb_hdr="${tmp}/${hdr}_${hdr_ver}_${arch}.deb"
+  url="https://launchpad.net/ubuntu/+archive/primary/+files/${hdr}_${hdr_ver}_${arch}.deb"
+  log "скачиваю ${hdr} ${hdr_ver} с Launchpad"
+  if ! download_url_to_file "$url" "$deb_hdr"; then
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [[ "$(dpkg-deb -f "$deb_hdr" Package 2>/dev/null || true)" != "$hdr" ]] \
+    || [[ "$(dpkg-deb -f "$deb_hdr" Version 2>/dev/null || true)" != "$hdr_ver" ]]; then
+    log "warning: Launchpad .deb для ${hdr} не совпал с ожидаемым пакетом"
+    rm -rf "$tmp"
+    return 1
+  fi
+  local debs=("$deb_hdr")
+  if [[ -n "$common" ]]; then
+    common_ver=$(kernel_headers_package_version "$common")
+    common_ver=${common_ver:-$hdr_ver}
+    common_ver=${common_ver#*:}
+    deb_common="${tmp}/${common}_${common_ver}_all.deb"
+    url="https://launchpad.net/ubuntu/+archive/primary/+files/${common}_${common_ver}_all.deb"
+    log "скачиваю ${common} ${common_ver} с Launchpad"
+    if ! download_url_to_file "$url" "$deb_common" \
+      || [[ "$(dpkg-deb -f "$deb_common" Package 2>/dev/null || true)" != "$common" ]] \
+      || [[ "$(dpkg-deb -f "$deb_common" Version 2>/dev/null || true)" != "$common_ver" ]]; then
+      log "warning: не удалось получить ${common} ${common_ver} с Launchpad"
+      rm -rf "$tmp"
+      return 1
+    fi
+    debs=("$deb_common" "$deb_hdr")
+  fi
+  dpkg -i "${debs[@]}" || apt-get install -f -y || true
+  rm -rf "$tmp"
+  kernel_headers_build_ready
+}
+
+restore_running_kernel_headers() {
+  local kver hdr common pkgs=()
+  kver=$(uname -r)
+  hdr="linux-headers-${kver}"
+  common=$(kernel_headers_common_package)
+  export DEBIAN_FRONTEND=noninteractive
+
+  if apt_offers_package "$hdr" || kernel_headers_package_installed "$hdr"; then
+    pkgs+=("$hdr")
+  fi
+  if [[ -n "$common" ]] && { apt_offers_package "$common" || kernel_headers_package_installed "$common"; }; then
+    pkgs+=("$common")
+  fi
+
+  if ((${#pkgs[@]})); then
+    if apt_offers_package "$hdr"; then
+      log "ставлю заголовки ядра ${kver} через apt"
+      apt-get install -y "${pkgs[@]}" || true
+    fi
+    if ! kernel_headers_build_ready; then
+      log "дерево сборки ${kver} всё ещё отсутствует — переустанавливаю записанные пакеты заголовков"
+      apt-get install --reinstall -y "${pkgs[@]}" || true
+    fi
+  fi
+
+  if kernel_headers_build_ready; then
+    return 0
+  fi
+
+  if [[ -f /etc/os-release ]]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+  fi
+  case "${ID:-}" in
+    ubuntu|pop)
+      log "apt не восстановил /lib/modules/${kver}/build — пробую matching .deb для этого ядра"
+      install_ubuntu_headers_debs_from_launchpad "$hdr" "$common"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# Skip when the module already loads or the build tree is healthy. Otherwise
+# restore headers for the running kernel only; do not upgrade the kernel.
+ensure_running_kernel_headers() {
+  if amneziawg_kmod_visible; then
+    return 0
+  fi
+  if kernel_headers_build_ready; then
+    return 0
+  fi
+  log "заголовки ядра $(uname -r) записаны как установленные или отсутствуют, но /lib/modules/$(uname -r)/build недоступен"
+  restore_running_kernel_headers || true
+  kernel_headers_build_ready
 }
 
 # После apt install метапакет amneziawg не гарантирует, что DKMS уже собрал .ko под текущее ядро
 # (типично: нет linux-headers на момент postinst). Без модуля «awg-quick up» падает с Unknown device type.
 ensure_amneziawg_kmod_after_apt() {
-  if modprobe -n amneziawg &>/dev/null; then
+  if amneziawg_kmod_visible; then
     return 0
   fi
-  local hdr="linux-headers-$(uname -r)"
-  log "модуль amneziawg для ядра $(uname -r) не в дереве — догонка DKMS (нужны ${hdr})"
-  if ! dpkg-query -W -f='${Status}' "$hdr" 2>/dev/null | grep -q 'install ok installed'; then
-    apt-get install -y "$hdr" || log "warning: не удалось установить ${hdr}"
-  fi
+  log "модуль amneziawg для ядра $(uname -r) не в дереве — догонка DKMS"
+  ensure_running_kernel_headers || log "warning: не удалось восстановить заголовки ядра $(uname -r)"
   if command -v dkms >/dev/null 2>&1; then
     dkms autoinstall || true
   fi
   depmod -a 2>/dev/null || true
-  if modprobe -n amneziawg &>/dev/null; then
+  if amneziawg_kmod_visible; then
     return 0
   fi
   log "DKMS autoinstall не помог — пробую переустановить amneziawg-dkms"
@@ -595,7 +748,7 @@ ensure_amneziawg_kmod_after_apt() {
     dkms autoinstall || true
   fi
   depmod -a 2>/dev/null || true
-  modprobe -n amneziawg &>/dev/null
+  amneziawg_kmod_visible
 }
 
 ensure_amneziawg() {
@@ -624,6 +777,7 @@ ensure_amneziawg() {
     *) die "unsupported distro for auto amneziawg install: ${ID:-unknown}" ;;
   esac
   apt-get update -qq
+  ensure_running_kernel_headers || log "warning: заголовки ядра $(uname -r) пока недоступны для сборки модуля"
   if apt-get install -y amneziawg; then
     apt-get install -y amneziawg-dkms amneziawg-tools 2>/dev/null || true
     awg_quick_present || die "amneziawg installed but awg-quick not found"
@@ -646,7 +800,8 @@ ensure_amneziawg_from_source() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
   apt-get install -y ca-certificates git dkms build-essential pkg-config \
-    libmnl-dev libelf-dev libssl-dev debhelper dh-python iproute2
+    libmnl-dev libelf-dev libssl-dev debhelper dh-python iproute2 curl
+  ensure_running_kernel_headers || die "нет дерева сборки ядра /lib/modules/$(uname -r)/build для DKMS"
 
   mkdir -p "$AMNEZIAWG_SRC_CACHE"
   local kroot="$AMNEZIAWG_SRC_CACHE/amneziawg-linux-kernel-module"
