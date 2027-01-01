@@ -439,7 +439,6 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
         if not split:
             open_ing = open_eg
         status = []
-        status.append("запущена" if running else "не запущена")
         if open_ing and not running:
             status.append("порт открыт, служба не запущена")
         elif running and not open_ing:
@@ -499,6 +498,12 @@ def self_test() -> None:
     assert locked["services"]["panel"]["ingress"] is True
     assert locked["services"]["http"]["ingress"] is True
     assert locked["services"]["panel"]["egress"] is False
+    payload = firewall_payload(
+        {"services": fw["services"], "extra_ingress_tcp_ports": [2201], "extra_egress_tcp_ports": [2200]},
+        split=True,
+    )
+    mt_row = next(row for row in payload["service_rows"] if row["id"] == "mtproto")
+    assert str(mt_row.get("status") or "") in ("", "порт открыт, служба не запущена", "запущена, снаружи закрыта")
     print("self-test ok")
 
 

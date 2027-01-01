@@ -3918,7 +3918,8 @@ function renderIfaceFirewallServices(fw) {
       row.open_ingress ? "открыта на ingress" : "закрыта на ingress",
       row.open_egress ? "открыта на egress" : "закрыта на egress",
     ];
-    if (row.status) bits.push(row.status);
+    const extra = String(row.status || "").trim();
+    if (extra && extra !== bits[0] && !bits.includes(extra)) bits.push(extra);
     status.textContent = bits.join("; ");
     line.appendChild(name);
     line.appendChild(port);

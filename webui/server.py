@@ -1474,6 +1474,21 @@ def _iface_split_active(iface: dict) -> bool:
     return bool(ingress_ip and ingress_dev and (ingress_ip != egress_ip or ingress_dev != egress_dev))
 
 
+def _iface_roles_swapped(prev: dict | None, cfg: dict | None) -> bool:
+    """Роли ingress и egress поменялись местами."""
+    if not isinstance(prev, dict) or not isinstance(cfg, dict):
+        return False
+    prev_eg = str(prev.get("egress_dev") or "").strip()
+    prev_in = str(prev.get("ingress_dev") or "").strip() or prev_eg
+    new_eg = str(cfg.get("egress_dev") or "").strip()
+    new_in = str(cfg.get("ingress_dev") or "").strip() or new_eg
+    if not prev_eg or not new_eg or not prev_in or not new_in:
+        return False
+    if prev_eg == prev_in:
+        return False
+    return new_eg == prev_in and new_in == prev_eg and (new_eg != prev_eg or new_in != prev_in)
+
+
 def _mtproto_public_ip_from_iface(iface: dict) -> str:
     """Публичный адрес для ссылок: ingress при split, иначе egress (egress = ingress)."""
     egress_ip = str(iface.get("egress_ip", "")).strip()
@@ -5670,7 +5685,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         }
         if route_mode_warning:
             resp["warning"] = route_mode_warning
-        if _iface_split_active(cfg):
+        if _iface_roles_swapped(prev, cfg) and _iface_split_active(cfg):
             reopen_host = self._ingress_reopen_host(cfg)
             reopen_url = self._panel_https_url(reopen_host)
             resp["reopen_required"] = True
@@ -7723,6 +7738,21 @@ def self_test() -> None:
             assert "confirmMtprotoWebSave" in app_src
             assert "previousStartedAt" in app_src
             assert "started_at" in app_src
+            assert _iface_roles_swapped(
+                {"egress_dev": "ens3", "ingress_dev": "ens4"},
+                {"egress_dev": "ens4", "ingress_dev": "ens3"},
+            )
+            assert not _iface_roles_swapped(
+                {"egress_dev": "ens3", "ingress_dev": "ens4"},
+                {"egress_dev": "ens3", "ingress_dev": "ens4"},
+            )
+            save_src = server_src.split("def _op_net_routing_save", 1)[1].split(
+                "def _op_net_routing_mode", 1
+            )[0]
+            assert "_iface_roles_swapped(prev, cfg)" in save_src
+            assert "if _iface_split_active(cfg):" not in save_src.split("reopen_required", 1)[0][-400:]
+            assert "followAnsweredPanelAddress" in app_src
+            assert "bits.includes(extra)" in app_src
     finally:
         for key, value in saved_env.items():
             if value is None:
