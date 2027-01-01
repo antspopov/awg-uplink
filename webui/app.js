@@ -3919,7 +3919,9 @@ function renderIfaceFirewallServices(fw, cfg) {
   if (!rows.length) return;
   const head = document.createElement("div");
   head.className = "iface-fw-service iface-fw-service--head" + (split ? "" : " iface-fw-service--shared");
-  const columns = split ? ["Служба", "Порт", "Ingress", "Egress", "Статус"] : ["Служба", "Порт", "Открыта", "Статус"];
+  const columns = split
+    ? ["Служба", "Порт", "Ingress", "Egress", "Статус", "", ""]
+    : ["Служба", "Порт", "Открыта", "Статус", "", ""];
   for (const text of columns) {
     const cell = document.createElement("div");
     cell.textContent = text;
@@ -3941,6 +3943,40 @@ function renderIfaceFirewallServices(fw, cfg) {
     const name = document.createElement("div");
     name.className = "iface-fw-service__name";
     name.textContent = row.label || row.id;
+    const portWrap = document.createElement("div");
+    portWrap.className = "iface-fw-service__port";
+    const portValue = document.createElement("span");
+    portValue.className = "iface-fw-service__port-value";
+    const proto = String(row.proto || "tcp").toUpperCase();
+    portValue.textContent = `${row.port || ""}/${proto}`;
+    const port = document.createElement("input");
+    port.className = "iface-fw-service__port-input";
+    port.type = "number";
+    port.min = "1";
+    port.max = "65535";
+    port.value = String(row.port || "");
+    port.dataset.servicePort = row.id;
+    port.hidden = true;
+    port.setAttribute("aria-label", "Порт " + (row.label || row.id));
+    portWrap.appendChild(portValue);
+    portWrap.appendChild(port);
+    const editCell = document.createElement("div");
+    editCell.className = "iface-fw-service__action";
+    if (row.port_editable) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "mini-btn user-action iface-fw-service__edit";
+      edit.dataset.serviceEdit = row.id;
+      edit.title = "Изменить порт";
+      edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));
+      edit.textContent = "✎";
+      edit.addEventListener("click", () => {
+        openIfacePortModal(row.id, row.label || row.id, port.value || row.port);
+      });
+      editCell.appendChild(edit);
+    }
+    const removeCell = document.createElement("div");
+    removeCell.className = "iface-fw-service__action";
     if (row.custom) {
       const remove = document.createElement("button");
       remove.type = "button";
@@ -3954,47 +3990,18 @@ function renderIfaceFirewallServices(fw, cfg) {
         renderIfaceFirewallServices({ service_rows: fw.rows.filter((item) => item.id !== row.id) }, currentIfaceCfgFromForm());
         if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
       });
-      name.appendChild(remove);
-    }
-    const portWrap = document.createElement("div");
-    portWrap.className = "iface-fw-service__port";
-    const portValue = document.createElement("span");
-    portValue.className = "iface-fw-service__port-value";
-    const proto = String(row.proto || "tcp").toUpperCase();
-    portValue.textContent = row.custom ? `${row.port || ""}/${proto}` : String(row.port || "");
-    const port = document.createElement("input");
-    port.className = "iface-fw-service__port-input";
-    port.type = "number";
-    port.min = "1";
-    port.max = "65535";
-    port.value = String(row.port || "");
-    port.dataset.servicePort = row.id;
-    port.hidden = true;
-    port.setAttribute("aria-label", "Порт " + (row.label || row.id));
-    portWrap.appendChild(portValue);
-    portWrap.appendChild(port);
-    if (row.port_editable) {
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "mini-btn user-action iface-fw-service__edit";
-      edit.dataset.serviceEdit = row.id;
-      edit.title = "Изменить порт";
-      edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));
-      edit.textContent = "✎";
-      edit.addEventListener("click", () => {
-        openIfacePortModal(row.id, row.label || row.id, port.value || row.port);
-      });
-      portWrap.appendChild(edit);
+      removeCell.appendChild(remove);
     }
     const sharedOn = Boolean(row.ingress || row.egress || row.open_ingress || row.open_egress);
     const sharedLocked = Boolean(row.ingress_locked || row.egress_locked);
     const status = document.createElement("div");
     status.className = "iface-fw-service__status";
     const runningText = row.running ? "запущена" : "не запущена";
-    const extra = String(row.status || "").trim();
-    status.appendChild(ifaceFwStatusItem(row.running ? "dot--ok" : "dot--bad", runningText, extra || runningText));
+    status.appendChild(ifaceFwStatusItem(row.running ? "dot--ok" : "dot--bad", runningText, runningText));
     line.appendChild(name);
     line.appendChild(portWrap);
+    const sides = document.createElement("div");
+    sides.className = "iface-fw-service__sides";
     if (split) {
       const ingress = document.createElement("div");
       ingress.className = "iface-fw-service__side";
@@ -4009,13 +4016,13 @@ function renderIfaceFirewallServices(fw, cfg) {
       const ingressText = row.open_ingress ? "открыта на ingress" : "закрыта на ingress";
       const egressText = row.open_egress ? "открыта на egress" : "закрыта на egress";
       status.appendChild(
-        ifaceFwStatusItem(row.open_ingress ? "dot--ok" : "dot--muted", ingressText, extra || ingressText),
+        ifaceFwStatusItem(row.open_ingress ? "dot--ok" : "dot--muted", ingressText, ingressText),
       );
       status.appendChild(
-        ifaceFwStatusItem(row.open_egress ? "dot--ok" : "dot--muted", egressText, extra || egressText),
+        ifaceFwStatusItem(row.open_egress ? "dot--ok" : "dot--muted", egressText, egressText),
       );
-      line.appendChild(ingress);
-      line.appendChild(egress);
+      sides.appendChild(ingress);
+      sides.appendChild(egress);
     } else {
       line.classList.add("iface-fw-service--shared");
       const shared = document.createElement("div");
@@ -4025,11 +4032,13 @@ function renderIfaceFirewallServices(fw, cfg) {
         ifaceFwToggle(sharedOn, sharedLocked, "serviceShared", row.id, "Открыта " + (row.label || row.id)),
       );
       const sharedText = sharedOn ? "открыта" : "закрыта";
-      status.appendChild(ifaceFwStatusItem(sharedOn ? "dot--ok" : "dot--muted", sharedText, extra || sharedText));
-      line.appendChild(shared);
+      status.appendChild(ifaceFwStatusItem(sharedOn ? "dot--ok" : "dot--muted", sharedText, sharedText));
+      sides.appendChild(shared);
     }
-    if (extra) status.appendChild(ifaceFwStatusItem("dot--warn", extra, extra));
+    line.appendChild(sides);
     line.appendChild(status);
+    line.appendChild(editCell);
+    line.appendChild(removeCell);
     box.appendChild(line);
   }
 }
@@ -4112,7 +4121,7 @@ function collectIfaceFirewallDraft() {
       const open = sides.ingress || sides.egress;
       rows.push({
         id,
-        label: custom ? ifaceFwCustomLabel(name, port, proto) : (labelNode ? labelNode.childNodes[0].textContent : id),
+        label: custom ? ifaceFwCustomLabel(name, port, proto) : (labelNode ? labelNode.textContent.trim() : id),
         name,
         port,
         proto,
@@ -4203,8 +4212,8 @@ function initIfacePortModal() {
       if (result) result.textContent = "Порт не изменён. Исправьте значение и сохраните снова или нажмите «Отмена».";
       return;
     }
-    const shown = document.querySelector(`[data-service="${ifacePortEdit.id}"] .iface-fw-service__port-value`);
-    const now = shown ? shown.textContent : String(next);
+    const shown = document.querySelector(`[data-service="${ifacePortEdit.id}"] [data-service-port]`);
+    const now = shown && shown.value ? shown.value : String(next);
     if (result) result.textContent = "Порт " + ifacePortEdit.label + " теперь " + now + ".";
     toast("Порт " + ifacePortEdit.label + " изменён на " + now + ".", "ok", 3200);
     if ($("ifacePortModalSaveBtn")) $("ifacePortModalSaveBtn").hidden = true;

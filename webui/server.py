@@ -7806,6 +7806,8 @@ def self_test() -> None:
             assert "openIfacePortModal" in app_src
             assert "ifacePortModalSaveBtn" in app_src
             assert "iface-fw-service--shared" in app_src
+            assert "iface-fw-service__action" in app_src
+            assert "/${proto}" in app_src or '/${proto}' in app_src
             assert "data-service-shared" in app_src or "serviceShared" in app_src
             assert "Сохраняем прежние переключатели" in server_src or "прежние переключатели" in server_src
             assert "ifaceFwCustomAdd" in app_src

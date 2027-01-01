@@ -598,11 +598,6 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
         open_eg = (not fw_enabled) or bool(row["egress"] if split else row["ingress"] or row["egress"])
         if not split:
             open_ing = open_eg
-        status = []
-        if open_ing and not running:
-            status.append("порт открыт, служба не запущена")
-        elif running and not open_ing:
-            status.append("запущена, снаружи закрыта")
         rows.append(
             {
                 "id": sid,
@@ -616,7 +611,7 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
                 "running": running,
                 "open_ingress": open_ing,
                 "open_egress": open_eg,
-                "status": "; ".join(status),
+                "status": "",
                 "custom": False,
                 "proto": "tcp",
             }
@@ -631,11 +626,6 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
         open_eg = (not fw_enabled) or bool(custom["egress"] if split else custom["ingress"] or custom["egress"])
         if not split:
             open_ing = open_eg
-        status = []
-        if open_ing and not running:
-            status.append("порт открыт, служба не запущена")
-        elif running and not open_ing:
-            status.append("запущена, снаружи закрыта")
         label = custom_service_label(custom.get("name"), port, proto)
         rows.append(
             {
@@ -652,7 +642,7 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
                 "running": running,
                 "open_ingress": open_ing,
                 "open_egress": open_eg,
-                "status": "; ".join(status),
+                "status": "",
                 "custom": True,
             }
         )
@@ -751,7 +741,8 @@ def self_test() -> None:
     )
     assert any(row.get("custom") and row["port"] == 2201 for row in payload["service_rows"])
     mt_row = next(row for row in payload["service_rows"] if row["id"] == "mtproto")
-    assert str(mt_row.get("status") or "") in ("", "порт открыт, служба не запущена", "запущена, снаружи закрыта")
+    assert str(mt_row.get("status") or "") == ""
+    assert all(not str(row.get("status") or "") for row in payload["service_rows"])
     os.environ["AWG_MTPROTO_INSTALLED"] = "0"
     off = apply_service_locks(
         {"services": {"mtproto": {"ingress": True, "egress": True}, "panel": {"ingress": True, "egress": False}}}

@@ -632,7 +632,7 @@ body::before {
 
 .iface-fw-service {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) 150px 72px 72px minmax(240px, 1.8fr);
+  grid-template-columns: minmax(120px, 1fr) 108px 72px 72px minmax(220px, 1.6fr) 40px 40px;
   gap: 12px;
   align-items: center;
   padding: 12px 0;
@@ -648,7 +648,19 @@ body::before {
 }
 
 .iface-fw-service--shared {
-  grid-template-columns: minmax(120px, 1fr) 150px 72px minmax(240px, 1.8fr);
+  grid-template-columns: minmax(120px, 1fr) 108px 72px minmax(220px, 1.6fr) 40px 40px;
+}
+
+.iface-fw-service__sides {
+  display: contents;
+}
+
+.iface-fw-service__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 .iface-fw-service__name {
@@ -731,14 +743,39 @@ body::before {
 }
 
 @media (max-width: 860px) {
-  .iface-fw-service {
-    grid-template-columns: 1fr 1fr;
+  .iface-fw-service,
+  .iface-fw-service--shared {
+    grid-template-columns: minmax(0, 1fr) 40px 40px;
+    grid-template-areas:
+      "name edit remove"
+      "port port port"
+      "sides sides sides"
+      "status status status";
+    gap: 8px 10px;
   }
   .iface-fw-service--head {
     display: none;
   }
+  .iface-fw-service__name {
+    grid-area: name;
+  }
+  .iface-fw-service__port {
+    grid-area: port;
+  }
+  .iface-fw-service__sides {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 18px;
+    grid-area: sides;
+  }
   .iface-fw-service__status {
-    grid-column: 1 / -1;
+    grid-area: status;
+  }
+  .iface-fw-service__action:nth-last-child(2) {
+    grid-area: edit;
+  }
+  .iface-fw-service__action:last-child {
+    grid-area: remove;
   }
 }
 
