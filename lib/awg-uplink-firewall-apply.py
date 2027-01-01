@@ -18,6 +18,8 @@ Split — разные интерфейсы или два разных адре�
 При split панель, HTTP, MTProto и уведомления на egress закрыты.
 Уже открытые сессии на этих портах egress тоже закрываются: UFW и nft пропускают
 established, поэтому после смены ролей старая вкладка иначе продолжает открывать панель.
+Закрытие этих сессий откладывается, чтобы вкладка успела показать уведомление
+с адресом ingress. Новые соединения на egress закрываются сразу.
 
 Georouting / DNS-transport-lock — отдельные nft-таблицы.
 
@@ -32,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
@@ -152,6 +155,9 @@ def closed_egress_session_ports(eg_ports: list[int], split: bool) -> list[int]:
     return [p for p in sorted(ports) if p not in allowed]
 
 
+SESSION_DROP_DELAY_SEC = 45
+
+
 def drop_closed_egress_sessions(egress_ip: str, ports: list[int]) -> None:
     """Оборвать established на закрытых портах адреса egress.
 
@@ -167,6 +173,50 @@ def drop_closed_egress_sessions(egress_ip: str, ports: list[int]) -> None:
             capture_output=True,
             text=True,
         )
+
+
+def current_closed_egress_drop() -> tuple[str, list[int]]:
+    """Текущий адрес egress и порты, чьи открытые сессии нужно закрыть."""
+    env = parse_env(ENV_FILE)
+    egress = env.get("EGRESS_DEV", "").strip()
+    ing_en = env.get("INGRESS_ENABLED", "0").strip() == "1"
+    ingress = env.get("INGRESS_DEV", "").strip()
+    egress_ip, ingress_ip = load_iface_ips(env)
+    if not firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
+        return "", []
+    eg_ports, ing_ports = load_fw_ports()
+    eg_ports, _ing_ports = effective_fw_ports(
+        egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip
+    )
+    return egress_ip, closed_egress_session_ports(eg_ports, True)
+
+
+def schedule_drop_closed_egress_sessions() -> None:
+    """Сразу закрыть новые входы на egress, а открытую вкладку — после паузы.
+
+    Пауза нужна, чтобы сохранение интерфейсов успело вернуть уведомление
+    с ожидаемым адресом ingress. Повторная смена ролей перечитывает текущий egress.
+    """
+    egress_ip, ports = current_closed_egress_drop()
+    if not egress_ip or not ports:
+        return
+    try:
+        pid = os.fork()
+    except OSError:
+        drop_closed_egress_sessions(egress_ip, ports)
+        return
+    if pid != 0:
+        return
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    try:
+        time.sleep(SESSION_DROP_DELAY_SEC)
+        egress_ip, ports = current_closed_egress_drop()
+        drop_closed_egress_sessions(egress_ip, ports)
+    finally:
+        os._exit(0)
 
 
 def effective_fw_ports(
@@ -647,6 +697,7 @@ COMMIT
     closed_mt = closed_egress_session_ports([22], True)
     assert 5000 in closed_mt and 443 in closed_mt
     assert closed_egress_session_ports([22], False) == []
+    assert SESSION_DROP_DELAY_SEC >= 20
     print("self-test ok")
 
 
@@ -696,10 +747,7 @@ def main() -> None:
             sys.stderr.write("[awg-uplink-firewall] не удалось включить UFW — fallback на nftables.\n")
             apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
             if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
-                drop_closed_egress_sessions(
-                    egress_ip,
-                    closed_egress_session_ports(eg_ports, True),
-                )
+                schedule_drop_closed_egress_sessions()
             return
         ensure_ufw_tproxy_input(True)
         apply_ufw_panel(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
@@ -708,10 +756,7 @@ def main() -> None:
         apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
 
     if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
-        drop_closed_egress_sessions(
-            egress_ip,
-            closed_egress_session_ports(eg_ports, True),
-        )
+        schedule_drop_closed_egress_sessions()
 
 
 if __name__ == "__main__":

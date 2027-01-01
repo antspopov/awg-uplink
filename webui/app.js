@@ -4391,9 +4391,9 @@ function initInterfaceSave() {
       if (res && res.reopen_required) {
         showIfaceReopenNotice(res);
         toast(String(res.reopen_message || "Откройте панель снова по адресу ingress."), "warn", 8000);
-      } else {
-        showIfaceReopenNotice(null);
+        return;
       }
+      showIfaceReopenNotice(null);
       if (res && res.panel_reconnect) {
         const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port);
         await followAnsweredPanelAddress(oldPanelUrl, nextUrl);

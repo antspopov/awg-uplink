@@ -7753,6 +7753,12 @@ def self_test() -> None:
             assert "if _iface_split_active(cfg):" not in save_src.split("reopen_required", 1)[0][-400:]
             assert "followAnsweredPanelAddress" in app_src
             assert "bits.includes(extra)" in app_src
+            assert "showIfaceReopenNotice(res);" in app_src
+            fw_src = (Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-firewall-apply.py").read_text(
+                encoding="utf-8"
+            )
+            assert "schedule_drop_closed_egress_sessions" in fw_src
+            assert "SESSION_DROP_DELAY_SEC" in fw_src
     finally:
         for key, value in saved_env.items():
             if value is None:
