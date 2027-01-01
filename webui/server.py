@@ -5524,11 +5524,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             reopen_url = self._panel_https_url(reopen_host)
             resp["reopen_required"] = True
             resp["reopen_url"] = reopen_url
-            resp["reopen_message"] = (
-                "Вход на egress закрыт. Откройте панель снова по адресу ingress: " + reopen_url
-                if reopen_url
-                else "Вход на egress закрыт. Откройте панель снова по адресу ingress."
-            )
+            resp["reopen_message"] = "Вход на egress закрыт. Откройте панель снова по адресу ingress."
         mt_extra = self._maybe_sync_mtproto_after_iface_change()
         if mt_extra:
             resp["mtproto_sync_warning"] = mt_extra
