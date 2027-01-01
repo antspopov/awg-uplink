@@ -2668,6 +2668,31 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 pass
         return 5000
 
+    def _panel_https_url(self, host: str) -> str:
+        name = str(host or "").strip()
+        if not name:
+            return ""
+        return f"https://{name}:{self._mask_port()}/"
+
+    def _ingress_reopen_host(self, iface: dict) -> str:
+        cfg = iface if isinstance(iface, dict) else {}
+        if not _iface_split_active(cfg):
+            return _client_facing_host(cfg) or str(cfg.get("egress_ip") or "").strip()
+        ingress_dev = str(cfg.get("ingress_dev") or "").strip()
+        ext = _fetch_external_ipv4(ingress_dev) if ingress_dev else ""
+        if ext and _ipv4_literal_ok(ext) and not _is_gray_ipv4(ext):
+            return ext
+        access = _load_access_config()
+        public_ip = str(access.get("public_ip") or "").strip()
+        egress_dev = str(cfg.get("egress_dev") or "").strip()
+        egress_ext = _fetch_external_ipv4(egress_dev) if egress_dev else ""
+        domain = _access_domain_value(access)
+        if public_ip and public_ip != egress_ext:
+            return domain or public_ip
+        if domain and public_ip != egress_ext:
+            return domain
+        return str(cfg.get("ingress_ip") or "").strip() or public_ip or domain
+
     def _reserved_tcp_ports(self) -> list[int]:
         return sorted({80, 443, self._mask_port(), self._ntfy_port()})
 
@@ -2743,6 +2768,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "ingress_tcp_ports": list(fw.get("ingress_tcp_ports") or []),
         }
         if apply_on == "ingress":
+            out["egress_tcp_ports"] = self._strip_reserved_ports(out["egress_tcp_ports"], set(reserved))
             out["ingress_tcp_ports"] = self._union_reserved_ports(out["ingress_tcp_ports"], reserved)
         else:
             merged = sorted(set(out["egress_tcp_ports"]) | set(out["ingress_tcp_ports"]))
@@ -4187,6 +4213,14 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         payload = self._access_payload()
         payload["ok"] = True
         payload["refreshed"] = list(_access_save_dependent_settings())
+        reopen_host = domain or public_ip
+        payload["panel_url"] = self._panel_https_url(reopen_host)
+        payload["reopen_required"] = True
+        payload["reopen_message"] = (
+            "Сертификат и адрес панели обновлены. Откройте панель снова: " + payload["panel_url"]
+            if payload["panel_url"]
+            else "Сертификат обновлён. Откройте панель снова по новому адресу."
+        )
         return payload
 
     def _refresh_mtproto_masking_vhost(self) -> None:
@@ -5430,9 +5464,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "ingress_gw": str(body.get("ingress_gw", "")).strip(),
             "route_mode": str(body.get("route_mode", "") or "egress").strip().lower(),
             "geo": self._normalize_geo_cfg(body.get("geo", {})),
-            "firewall": self._merge_iface_firewall_save(prev, body.get("firewall")),
             "updated_at": int(time.time()),
         }
+        seed = dict(cfg)
+        if isinstance(prev, dict) and isinstance(prev.get("firewall"), dict):
+            seed["firewall"] = prev.get("firewall")
+        cfg["firewall"] = self._merge_iface_firewall_save(seed, body.get("firewall"))
         if cfg["route_mode"] not in ("egress", "tunnel", "georouting"):
             cfg["route_mode"] = "egress"
         route_mode_warning = ""
@@ -5482,6 +5519,16 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         }
         if route_mode_warning:
             resp["warning"] = route_mode_warning
+        if _iface_split_active(cfg):
+            reopen_host = self._ingress_reopen_host(cfg)
+            reopen_url = self._panel_https_url(reopen_host)
+            resp["reopen_required"] = True
+            resp["reopen_url"] = reopen_url
+            resp["reopen_message"] = (
+                "Вход на egress закрыт. Откройте панель снова по адресу ingress: " + reopen_url
+                if reopen_url
+                else "Вход на egress закрыт. Откройте панель снова по адресу ingress."
+            )
         mt_extra = self._maybe_sync_mtproto_after_iface_change()
         if mt_extra:
             resp["mtproto_sync_warning"] = mt_extra
@@ -7259,6 +7306,8 @@ def self_test() -> None:
             save_fn = access_save_src.split("def _op_access_save", 1)[1].split("def _store_geo_config", 1)[0]
             assert "_refresh_access_dependents()" in save_fn
             assert "_access_tls_needs_apply(domain)" in save_fn
+            assert 'payload["panel_url"]' in save_fn
+            assert 'payload["reopen_required"] = True' in save_fn
             refresh_fn = access_save_src.split("def _refresh_access_dependents", 1)[1].split(
                 "def _store_geo_config", 1
             )[0]

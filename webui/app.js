@@ -409,7 +409,7 @@ function initSelectPairs(devId, ipId, gwId, ifaces, preferredDev) {
   });
 }
 
-function openModal() {
+function openTunnelImportModal() {
   const ov = $("importModalOverlay");
   ov.classList.remove("hidden");
   ov.setAttribute("aria-hidden", "false");
@@ -417,7 +417,7 @@ function openModal() {
   $("confText").focus();
 }
 
-function closeModal() {
+function closeTunnelImportModal() {
   stopTunnelQrScan();
   const ov = $("importModalOverlay");
   ov.classList.add("hidden");
@@ -1988,23 +1988,23 @@ function initDualTunnels(state) {
       state.importTunnelId = tid;
       const draft = tunnelDraft(state, tid);
       $("confText").value = draft.confText || "";
-      openModal();
+      openTunnelImportModal();
     });
   }
-  $("importModalCloseBtn").addEventListener("click", closeModal);
-  $("importModalCancelBtn").addEventListener("click", closeModal);
+  $("importModalCloseBtn").addEventListener("click", closeTunnelImportModal);
+  $("importModalCancelBtn").addEventListener("click", closeTunnelImportModal);
   $("importModalOverlay").addEventListener("click", (ev) => {
-    if (ev.target && ev.target.id === "importModalOverlay") closeModal();
+    if (ev.target && ev.target.id === "importModalOverlay") closeTunnelImportModal();
   });
   window.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") closeModal();
+    if (ev.key === "Escape") closeTunnelImportModal();
   });
   $("importModalSaveBtn").addEventListener("click", () => {
     const tid = state.importTunnelId || "tunnel1";
     const draft = tunnelDraft(state, tid);
     draft.confText = $("confText").value;
     draft.importMode = "text";
-    closeModal();
+    closeTunnelImportModal();
     renderTunnelImportHelp(state, tid);
   });
   $("importModalScanBtn").addEventListener("click", () => {
@@ -4096,6 +4096,37 @@ async function refreshAccessPanel() {
   }
 }
 
+function panelHttpsUrl(host) {
+  const name = String(host || "").trim();
+  if (!name) return "";
+  const port = location.port || "5000";
+  return `https://${name}:${port}/`;
+}
+
+function showIfaceReopenNotice(res) {
+  const box = document.getElementById("ifaceReopenNotice");
+  if (!box) return;
+  const url = String((res && res.reopen_url) || "").trim();
+  const message = String((res && res.reopen_message) || "").trim();
+  if (!url && !message) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = message || "Вход на egress закрыт. Откройте панель снова по адресу ingress.";
+  box.appendChild(text);
+  if (url) {
+    const reopen = document.createElement("a");
+    reopen.id = "ifaceReopenLink";
+    reopen.href = url;
+    reopen.textContent = url;
+    box.appendChild(document.createTextNode(" "));
+    box.appendChild(reopen);
+  }
+}
+
 function initAccessPanel() {
   const btn = document.getElementById("accessSaveBtn");
   if (!btn) return;
@@ -4113,11 +4144,26 @@ function initAccessPanel() {
       );
       renderAccessConfig(res || {});
       toast("Конфигурация доступа сохранена.", "ok");
+      const nextUrl =
+        (res && res.panel_url) ||
+        panelHttpsUrl((body.domain || body.public_ip || "").trim());
+      if (nextUrl) {
+        toast((res && res.reopen_message) || `Откройте панель снова: ${nextUrl}`, "ok", 2500);
+        window.location.replace(nextUrl);
+        return;
+      }
     } catch (e) {
+      const fallbackUrl = panelHttpsUrl((body.domain || body.public_ip || "").trim());
+      const msg = String(e?.message || "unknown");
+      if (fallbackUrl && /fetch|network|failed|сертификат|certificate|ssl|tls/i.test(msg)) {
+        toast(`Сертификат обновлён. Откройте панель снова: ${fallbackUrl}`, "warn", 2500);
+        window.location.replace(fallbackUrl);
+        return;
+      }
       setStatusById("accessSaveStatus", "dot--bad", "ошибка сохранения");
       const err = document.getElementById("accessSaveError");
-      if (err) err.textContent = String(e?.message || "unknown");
-      toast(`Ошибка сохранения доступа: ${e?.message || "unknown"}`, "error", 3200);
+      if (err) err.textContent = msg;
+      toast(`Ошибка сохранения доступа: ${msg}`, "error", 3200);
       await refreshAccessPanel();
     } finally {
       btn.disabled = false;
@@ -4167,6 +4213,12 @@ function initInterfaceSave() {
       }
       setInterfaceConfigGateLocked(!(window.__awgState && window.__awgState.interfaceConfigReady));
       toast("Сохранено успешно. Маршрутизация применена.", "ok");
+      if (res && res.reopen_required) {
+        showIfaceReopenNotice(res);
+        toast(String(res.reopen_message || "Откройте панель снова по адресу ingress."), "warn", 8000);
+      } else {
+        showIfaceReopenNotice(null);
+      }
       await refreshAccessPanel();
       if (res && res.warning) toast(String(res.warning), "warn", 5200);
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);

@@ -623,6 +623,17 @@ body::before {
   color: rgba(255, 255, 255, 0.72);
 }
 
+.iface-reopen-notice {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: #f3d48a;
+}
+
+.iface-reopen-notice a {
+  color: #9fd0ff;
+}
+
 .iface-fw-reserved-ports {
   margin: 0 0 12px;
   font-size: 13px;

@@ -12,6 +12,8 @@
 
 Порты 80, 443, masking (AWG_UI_MASK_PORT, по умолчанию 5000) и ntfy (AWG_UI_NTFY_PORT,
 по умолчанию 5001) всегда открываются на ingress при split или на egress, если ingress совпадает с egress.
+Split — разные интерфейсы или два разных адреса, в том числе на одной сетевой карте.
+При split эти порты на egress закрыты: панель и вход остаются только на ingress.
 
 Georouting / DNS-transport-lock — отдельные nft-таблицы.
 
@@ -108,18 +110,43 @@ def reserved_tcp_ports() -> list[int]:
     return sorted({80, 443, load_mask_port(), load_ntfy_port()})
 
 
+def firewall_split_active(
+    egress: str,
+    ing_en: bool,
+    ingress: str,
+    egress_ip: str = "",
+    ingress_ip: str = "",
+) -> bool:
+    """Отдельный вход: другой интерфейс или другой адрес, даже на той же карте."""
+    if not (ing_en and str(ingress or "").strip()):
+        return False
+    if str(ingress).strip() != str(egress or "").strip():
+        return True
+    eg_ip = str(egress_ip or "").strip()
+    in_ip = str(ingress_ip or "").strip()
+    return bool(eg_ip and in_ip and eg_ip != in_ip)
+
+
+def load_iface_ips(env: dict[str, str] | None = None) -> tuple[str, str]:
+    data = env if isinstance(env, dict) else parse_env(ENV_FILE)
+    return str(data.get("EGRESS_IP", "")).strip(), str(data.get("INGRESS_IP", "")).strip()
+
+
 def effective_fw_ports(
     egress: str,
     ing_en: bool,
     ingress: str,
     eg_ports: list[int],
     ing_ports: list[int],
+    egress_ip: str = "",
+    ingress_ip: str = "",
 ) -> tuple[list[int], list[int]]:
-    """Порты для UFW/nft: reserved всегда на ingress (split) или на egress (egress=ingress)."""
+    """Порты для UFW/nft: reserved на ingress при split, иначе на общем egress."""
     reserved = set(reserved_tcp_ports())
-    distinct_ingress = bool(ing_en and ingress and ingress != egress)
-    if distinct_ingress:
-        return sorted(set(eg_ports)), sorted(set(ing_ports) | reserved)
+    if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
+        eg = sorted({p for p in eg_ports if p not in reserved})
+        ing = sorted(set(ing_ports) | reserved)
+        return eg, ing
     return sorted(set(eg_ports) | set(ing_ports) | reserved), sorted(set(ing_ports))
 
 
@@ -367,12 +394,22 @@ def ufw_local_input_ifaces(managed: set[str]) -> list[str]:
     return sorted(out)
 
 
+def _nft_accept_tcp(dev: str, ports: list[int], dest_ip: str = "") -> str | None:
+    if not ports:
+        return None
+    ps = ", ".join(str(p) for p in ports)
+    dest = f" ip daddr {dest_ip}" if dest_ip else ""
+    return f'    iifname "{nft_escape(dev)}"{dest} tcp dport {{ {ps} }} ct state new counter accept'
+
+
 def apply_nft(
     egress: str,
     ing_en: bool,
     ingress: str,
     eg_ports: list[int],
     ing_ports: list[int],
+    egress_ip: str = "",
+    ingress_ip: str = "",
 ) -> None:
     """Если пакета ufw нет — ограничения через nft (отдельная таблица)."""
     if not shutil.which("nft"):
@@ -382,7 +419,11 @@ def apply_nft(
     if not egress:
         return
 
-    eg_ports, ing_ports = effective_fw_ports(egress, ing_en, ingress, eg_ports, ing_ports)
+    if not egress_ip and not ingress_ip:
+        egress_ip, ingress_ip = load_iface_ips()
+    eg_ports, ing_ports = effective_fw_ports(
+        egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip
+    )
 
     lines = [
         f"table inet {NFT_TABLE} {{",
@@ -396,18 +437,31 @@ def apply_nft(
     for tun in tunnel_ifaces:
         lines.append(f'    iifname "{nft_escape(tun)}" ct state new counter drop')
 
-    distinct_ingress = ing_en and ingress and ingress != egress
+    distinct_ingress = firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip)
+    same_iface_split = distinct_ingress and ingress == egress
 
     if distinct_ingress:
-        eg_ps = ", ".join(str(p) for p in eg_ports)
-        ing_ps = ", ".join(str(p) for p in ing_ports)
-        lines.append(f'    iifname "{nft_escape(egress)}" tcp dport {{ {eg_ps} }} ct state new counter accept')
-        lines.append(f'    iifname "{nft_escape(egress)}" ct state new counter drop')
-        lines.append(f'    iifname "{nft_escape(ingress)}" tcp dport {{ {ing_ps} }} ct state new counter accept')
-        lines.append(f'    iifname "{nft_escape(ingress)}" ct state new counter drop')
+        eg_dest = egress_ip if same_iface_split or egress_ip else ""
+        ing_dest = ingress_ip if same_iface_split or ingress_ip else ""
+        eg_rule = _nft_accept_tcp(egress, eg_ports, eg_dest)
+        ing_rule = _nft_accept_tcp(ingress, ing_ports, ing_dest)
+        if same_iface_split:
+            if eg_rule:
+                lines.append(eg_rule)
+            if ing_rule:
+                lines.append(ing_rule)
+            lines.append(f'    iifname "{nft_escape(egress)}" ct state new counter drop')
+        else:
+            if eg_rule:
+                lines.append(eg_rule)
+            lines.append(f'    iifname "{nft_escape(egress)}" ct state new counter drop')
+            if ing_rule:
+                lines.append(ing_rule)
+            lines.append(f'    iifname "{nft_escape(ingress)}" ct state new counter drop')
     else:
-        ps = ", ".join(str(p) for p in eg_ports)
-        lines.append(f'    iifname "{nft_escape(egress)}" tcp dport {{ {ps} }} ct state new counter accept')
+        rule = _nft_accept_tcp(egress, eg_ports, "")
+        if rule:
+            lines.append(rule)
         lines.append(f'    iifname "{nft_escape(egress)}" ct state new counter drop')
 
     lines.extend(["  }", "}"])
@@ -431,17 +485,25 @@ def apply_ufw_panel(
     ingress: str,
     eg_ports: list[int],
     ing_ports: list[int],
+    egress_ip: str = "",
+    ingress_ip: str = "",
 ) -> None:
     if not egress:
         return
 
-    eg_ports, ing_ports = effective_fw_ports(egress, ing_en, ingress, eg_ports, ing_ports)
-    distinct_ingress = ing_en and ingress and ingress != egress
+    if not egress_ip and not ingress_ip:
+        egress_ip, ingress_ip = load_iface_ips()
+    eg_ports, ing_ports = effective_fw_ports(
+        egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip
+    )
+    distinct_ingress = firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip)
+    same_iface_split = distinct_ingress and ingress == egress
 
-    def allow_tcp_on(dev: str, ports: list[int]) -> None:
+    def allow_tcp_on(dev: str, ports: list[int], dest_ip: str = "") -> None:
         if not ports:
             return
         ps = ",".join(str(p) for p in ports)
+        dest = dest_ip if dest_ip else "any"
         ufw_add(
             [
                 "allow",
@@ -449,7 +511,7 @@ def apply_ufw_panel(
                 "on",
                 dev,
                 "to",
-                "any",
+                dest,
                 "port",
                 ps,
                 "proto",
@@ -472,10 +534,16 @@ def apply_ufw_panel(
         allow_all_in_on(loc)
 
     if distinct_ingress:
-        allow_tcp_on(egress, eg_ports)
-        deny_in_on(egress)
-        allow_tcp_on(ingress, ing_ports)
-        deny_in_on(ingress)
+        eg_dest = egress_ip if (same_iface_split or egress_ip) else ""
+        ing_dest = ingress_ip if (same_iface_split or ingress_ip) else ""
+        allow_tcp_on(egress, eg_ports, eg_dest)
+        if same_iface_split:
+            allow_tcp_on(ingress, ing_ports, ing_dest)
+            deny_in_on(egress)
+        else:
+            deny_in_on(egress)
+            allow_tcp_on(ingress, ing_ports, ing_dest)
+            deny_in_on(ingress)
     else:
         allow_tcp_on(egress, eg_ports)
         deny_in_on(egress)
@@ -516,6 +584,24 @@ COMMIT
         assert UFW_TPROXY_RULE not in path.read_text(encoding="utf-8")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+    reserved = set(reserved_tcp_ports())
+    assert firewall_split_active("ens4", True, "ens3", "192.168.0.84", "192.168.0.109")
+    assert firewall_split_active("eth0", True, "eth0", "192.168.0.84", "192.168.0.109")
+    assert not firewall_split_active("eth0", True, "eth0", "192.168.0.84", "192.168.0.84")
+    assert not firewall_split_active("eth0", False, "eth0", "192.168.0.84", "192.168.0.109")
+    eg, ing = effective_fw_ports(
+        "ens4", True, "ens3", [22, 80, 443, 5000, 5001], [], "192.168.0.84", "192.168.0.109"
+    )
+    assert eg == [22]
+    assert reserved.issubset(set(ing))
+    eg, ing = effective_fw_ports(
+        "eth0", True, "eth0", [22, 80, 443, 5000, 5001], [22], "10.0.0.2", "10.0.0.3"
+    )
+    assert eg == [22]
+    assert reserved.issubset(set(ing))
+    eg, ing = effective_fw_ports("eth0", False, "eth0", [22], [22], "10.0.0.2", "10.0.0.2")
+    assert reserved.issubset(set(eg))
     print("self-test ok")
 
 
@@ -533,6 +619,7 @@ def main() -> None:
     ing_en = env.get("INGRESS_ENABLED", "0").strip() == "1"
     ingress = env.get("INGRESS_DEV", "").strip()
     eg_ports, ing_ports = load_fw_ports()
+    egress_ip, ingress_ip = load_iface_ips(env)
     enabled = env_flag_true("AWG_FW_ENABLED", env, default="1")
 
     if not enabled:
@@ -555,18 +642,20 @@ def main() -> None:
         )
         return
 
-    eg_ports, ing_ports = effective_fw_ports(egress, ing_en, ingress, eg_ports, ing_ports)
+    eg_ports, ing_ports = effective_fw_ports(
+        egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip
+    )
 
     if shutil.which("ufw"):
         if not ufw_force_enable():
             sys.stderr.write("[awg-uplink-firewall] не удалось включить UFW — fallback на nftables.\n")
-            apply_nft(egress, ing_en, ingress, eg_ports, ing_ports)
+            apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
             return
         ensure_ufw_tproxy_input(True)
-        apply_ufw_panel(egress, ing_en, ingress, eg_ports, ing_ports)
+        apply_ufw_panel(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
     else:
         sys.stderr.write("[awg-uplink-firewall] пакет ufw не установлен — правила панели через nftables.\n")
-        apply_nft(egress, ing_en, ingress, eg_ports, ing_ports)
+        apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
 
 
 if __name__ == "__main__":
