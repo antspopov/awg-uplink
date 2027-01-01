@@ -14,6 +14,8 @@
 по умолчанию 5001) всегда открываются на ingress при split или на egress, если ingress совпадает с egress.
 Split — разные интерфейсы или два разных адреса, в том числе на одной сетевой карте.
 При split эти порты на egress закрыты: панель и вход остаются только на ingress.
+Уже открытые сессии на этих портах egress тоже закрываются: UFW и nft пропускают
+established, поэтому после смены ролей старая вкладка иначе продолжает открывать панель.
 
 Georouting / DNS-transport-lock — отдельные nft-таблицы.
 
@@ -130,6 +132,31 @@ def firewall_split_active(
 def load_iface_ips(env: dict[str, str] | None = None) -> tuple[str, str]:
     data = env if isinstance(env, dict) else parse_env(ENV_FILE)
     return str(data.get("EGRESS_IP", "")).strip(), str(data.get("INGRESS_IP", "")).strip()
+
+
+def closed_egress_session_ports(eg_ports: list[int], split: bool) -> list[int]:
+    """Порты панели, чьи уже открытые сессии на адресе egress нужно оборвать."""
+    if not split:
+        return []
+    allowed = set(eg_ports)
+    return [p for p in reserved_tcp_ports() if p not in allowed]
+
+
+def drop_closed_egress_sessions(egress_ip: str, ports: list[int]) -> None:
+    """Оборвать established на закрытых портах адреса egress.
+
+    UFW принимает RELATED,ESTABLISHED раньше пользовательских deny, поэтому
+    смена ingress/egress сама по себе не закрывает уже открытую вкладку панели.
+    """
+    ip = str(egress_ip or "").strip()
+    if not ip or not ports or not shutil.which("ss"):
+        return
+    for port in ports:
+        subprocess.run(
+            ["ss", "-K", "-H", "-t", "src", ip, "sport", "=", f":{int(port)}"],
+            capture_output=True,
+            text=True,
+        )
 
 
 def effective_fw_ports(
@@ -602,6 +629,9 @@ COMMIT
     assert reserved.issubset(set(ing))
     eg, ing = effective_fw_ports("eth0", False, "eth0", [22], [22], "10.0.0.2", "10.0.0.2")
     assert reserved.issubset(set(eg))
+    closed = closed_egress_session_ports([22], True)
+    assert 5000 in closed and 443 in closed and 22 not in closed
+    assert closed_egress_session_ports([22], False) == []
     print("self-test ok")
 
 
@@ -650,12 +680,23 @@ def main() -> None:
         if not ufw_force_enable():
             sys.stderr.write("[awg-uplink-firewall] не удалось включить UFW — fallback на nftables.\n")
             apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
+            if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
+                drop_closed_egress_sessions(
+                    egress_ip,
+                    closed_egress_session_ports(eg_ports, True),
+                )
             return
         ensure_ufw_tproxy_input(True)
         apply_ufw_panel(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
     else:
         sys.stderr.write("[awg-uplink-firewall] пакет ufw не установлен — правила панели через nftables.\n")
         apply_nft(egress, ing_en, ingress, eg_ports, ing_ports, egress_ip, ingress_ip)
+
+    if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
+        drop_closed_egress_sessions(
+            egress_ip,
+            closed_egress_session_ports(eg_ports, True),
+        )
 
 
 if __name__ == "__main__":
