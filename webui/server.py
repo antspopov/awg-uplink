@@ -2726,14 +2726,26 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             cur["enabled"] = self._coerce_firewall_enabled(fw_body.get("enabled"))
         if isinstance(fw_body.get("services"), dict):
             cur["services"] = fw_body.get("services")
-        extra_eg = fw_body.get("extra_egress_tcp_ports", fw_body.get("egress_tcp_ports"))
-        extra_ing = fw_body.get("extra_ingress_tcp_ports", fw_body.get("ingress_tcp_ports"))
-        if extra_eg is not None:
-            cur["extra_egress_tcp_ports"] = extra_eg
+        if "custom_services" in fw_body:
+            try:
+                cur["custom_services"] = fwsvc.validate_custom_services(fw_body.get("custom_services"))
+            except ValueError as ex:
+                raise RuntimeError(str(ex)) from ex
+            cur["extra_egress_tcp_ports"] = []
+            cur["extra_ingress_tcp_ports"] = []
             cur.pop("egress_tcp_ports", None)
-        if extra_ing is not None:
-            cur["extra_ingress_tcp_ports"] = extra_ing
             cur.pop("ingress_tcp_ports", None)
+        else:
+            extra_eg = fw_body.get("extra_egress_tcp_ports", fw_body.get("egress_tcp_ports"))
+            extra_ing = fw_body.get("extra_ingress_tcp_ports", fw_body.get("ingress_tcp_ports"))
+            if extra_eg is not None:
+                cur["extra_egress_tcp_ports"] = extra_eg
+                cur.pop("egress_tcp_ports", None)
+                cur.pop("custom_services", None)
+            if extra_ing is not None:
+                cur["extra_ingress_tcp_ports"] = extra_ing
+                cur.pop("ingress_tcp_ports", None)
+                cur.pop("custom_services", None)
         return self._store_iface_firewall_effective(prev_cfg, cur)
 
     def _store_iface_firewall_effective(self, iface_cfg: dict, fw: dict) -> dict:
@@ -2742,6 +2754,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if not _iface_split_active(iface_cfg if isinstance(iface_cfg, dict) else {}):
             merged = sorted(set(composed["egress_tcp_ports"]) | set(composed["ingress_tcp_ports"]))
             composed["egress_tcp_ports"] = merged
+            merged_udp = sorted(
+                set(composed.get("egress_udp_ports") or []) | set(composed.get("ingress_udp_ports") or [])
+            )
+            composed["egress_udp_ports"] = merged_udp
         return composed
 
     def _webui_cfg_dir(self) -> str:
@@ -5592,6 +5608,21 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             chosen.append(mt_port)
         if len(chosen) != len(set(chosen)):
             raise RuntimeError("две службы не могут получить один порт")
+        customs = []
+        if isinstance(fw_body, dict) and isinstance(fw_body.get("custom_services"), list):
+            try:
+                customs = fwsvc.validate_custom_services(fw_body.get("custom_services"))
+            except ValueError as ex:
+                raise RuntimeError(str(ex)) from ex
+        reserved_now = set(chosen)
+        if not fwsvc.mtproto_installed():
+            reserved_now.add(fwsvc.panel_https_port())
+            reserved_now.add(fwsvc.DEFAULT_PANEL_BEFORE_MTPROTO)
+        for custom in customs:
+            if custom.get("proto") == "tcp" and int(custom["port"]) in reserved_now:
+                raise RuntimeError(
+                    f"порт {custom['port']}/TCP уже занят встроенной службой"
+                )
         self._apply_ssh_port(ssh_port)
         self._apply_ntfy_port(ntfy_port)
         if fwsvc.mtproto_installed():
@@ -7755,6 +7786,10 @@ def self_test() -> None:
             assert "ifaceFwStatusItem" in app_src
             assert "iface-fw-service__edit" in app_src
             assert "mini-btn user-action iface-fw-service__edit" in app_src
+            assert "ifaceFwCustomAdd" in app_src
+            admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
+            assert "Интерфейсы и файрвол" in admin_src
+            assert ">Интерфейсы<" not in admin_src
             assert 'input.setAttribute("role", "switch")' in app_src
             assert "showIfaceReopenNotice(res);" in app_src
             fw_src = (Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-firewall-apply.py").read_text(

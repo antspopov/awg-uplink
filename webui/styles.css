@@ -648,9 +648,36 @@ body::before {
 }
 
 .iface-fw-service__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 14px;
   font-weight: 650;
   color: var(--text);
+}
+
+.iface-fw-service__remove {
+  min-width: 36px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+
+.iface-fw-add {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.4fr) 110px 110px max-content;
+  gap: 12px;
+  align-items: end;
+  margin: 4px 0 8px;
+}
+
+.iface-fw-add .btn {
+  height: 38px;
+}
+
+@media (max-width: 860px) {
+  .iface-fw-add {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 .iface-fw-service__port {

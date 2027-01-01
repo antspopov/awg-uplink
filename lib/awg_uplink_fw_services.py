@@ -296,6 +296,144 @@ def extra_ports_from_firewall(fw: dict | None) -> tuple[list[int], list[int]]:
     return eg, ing
 
 
+def normalize_proto(val) -> str:
+    text = str(val or "tcp").strip().lower()
+    if text in ("udp", "u"):
+        return "udp"
+    return "tcp"
+
+
+def custom_service_label(name, port: int, proto: str) -> str:
+    cleaned = str(name or "").strip()
+    if cleaned:
+        return cleaned[:64]
+    return f"Порт {int(port)}/{normalize_proto(proto).upper()}"
+
+
+def builtin_ports_for_proto(proto: str) -> set[int]:
+    """Встроенные службы слушают TCP. Тот же номер UDP с ними не сталкивается."""
+    if normalize_proto(proto) != "tcp":
+        return set()
+    return known_service_port_set()
+
+
+def _custom_service_id(raw, port: int, proto: str) -> str:
+    text = re.sub(r"[^a-zA-Z0-9_-]", "", str(raw or ""))
+    if text and text not in SERVICE_IDS:
+        return text[:48]
+    return f"custom-{proto}-{int(port)}"
+
+
+def parse_custom_service(item) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    try:
+        port = int(item.get("port"))
+    except (TypeError, ValueError):
+        return None
+    if not (1 <= port <= 65535):
+        return None
+    proto = normalize_proto(item.get("proto") or item.get("protocol"))
+    name = str(item.get("name") or "").strip()[:64]
+    return {
+        "id": _custom_service_id(item.get("id"), port, proto),
+        "name": name,
+        "port": port,
+        "proto": proto,
+        "ingress": _as_bool(item.get("ingress"), False),
+        "egress": _as_bool(item.get("egress"), False),
+    }
+
+
+def migrate_custom_services(fw: dict | None) -> list[dict]:
+    data = fw if isinstance(fw, dict) else {}
+    by_key: dict[tuple[int, str], dict] = {}
+    raw = data.get("custom_services")
+    if isinstance(raw, list):
+        for item in raw:
+            row = parse_custom_service(item)
+            if not row:
+                continue
+            if row["port"] in builtin_ports_for_proto(row["proto"]):
+                continue
+            by_key[(row["port"], row["proto"])] = row
+    extra_eg, extra_ing = extra_ports_from_firewall(data)
+    for port in extra_eg:
+        key = (port, "tcp")
+        row = by_key.get(key) or {
+            "id": f"custom-tcp-{port}",
+            "name": "",
+            "port": port,
+            "proto": "tcp",
+            "ingress": False,
+            "egress": False,
+        }
+        row["egress"] = True
+        by_key[key] = row
+    for port in extra_ing:
+        key = (port, "tcp")
+        row = by_key.get(key) or {
+            "id": f"custom-tcp-{port}",
+            "name": "",
+            "port": port,
+            "proto": "tcp",
+            "ingress": False,
+            "egress": False,
+        }
+        row["ingress"] = True
+        by_key[key] = row
+    used_ids: set[str] = set()
+    out = []
+    for row in sorted(by_key.values(), key=lambda item: (item["port"], item["proto"], item["id"])):
+        sid = row["id"]
+        if sid in used_ids or sid in SERVICE_IDS:
+            sid = f"custom-{row['proto']}-{row['port']}"
+        row = dict(row)
+        row["id"] = sid
+        used_ids.add(sid)
+        out.append(row)
+    return out
+
+
+def validate_custom_services(rows) -> list[dict]:
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise ValueError("пользовательские службы заданы неверно")
+    seen: set[tuple[int, str]] = set()
+    used_ids: set[str] = set()
+    out = []
+    for item in rows:
+        row = parse_custom_service(item)
+        if not row:
+            raise ValueError("некорректная пользовательская служба")
+        proto = row["proto"]
+        if row["port"] in builtin_ports_for_proto(proto):
+            raise ValueError(
+                f"порт {row['port']}/{proto.upper()} уже занят встроенной службой"
+            )
+        key = (row["port"], proto)
+        if key in seen:
+            raise ValueError(f"порт {row['port']}/{proto.upper()} уже добавлен")
+        sid = row["id"]
+        if sid in used_ids or sid in SERVICE_IDS:
+            sid = f"custom-{proto}-{row['port']}"
+        row["id"] = sid
+        seen.add(key)
+        used_ids.add(sid)
+        out.append(row)
+    return out
+
+
+def enabled_custom_ports(customs: list[dict], side: str, proto: str) -> list[int]:
+    want = normalize_proto(proto)
+    out = []
+    for row in customs:
+        if row.get("proto") == want and row.get(side):
+            out.append(int(row["port"]))
+    return sorted(set(out))
+
+
 def apply_service_locks(fw: dict) -> dict:
     out = dict(fw) if isinstance(fw, dict) else {}
     services = {}
@@ -330,20 +468,26 @@ def compose_firewall(fw: dict | None, *, enabled: bool | None = None) -> dict:
     data = dict(fw) if isinstance(fw, dict) else {}
     services = migrate_services_from_lists(data)
     locked = apply_service_locks({"services": services})
-    extra_eg, extra_ing = extra_ports_from_firewall(data)
-    known = known_service_port_set()
-    extra_eg = [p for p in extra_eg if p not in known]
-    extra_ing = [p for p in extra_ing if p not in known]
-    eg = sorted(set(enabled_service_ports(locked["services"], "egress")) | set(extra_eg))
-    ing = sorted(set(enabled_service_ports(locked["services"], "ingress")) | set(extra_ing))
+    customs = migrate_custom_services(data)
+    eg = sorted(
+        set(enabled_service_ports(locked["services"], "egress"))
+        | set(enabled_custom_ports(customs, "egress", "tcp"))
+    )
+    ing = sorted(
+        set(enabled_service_ports(locked["services"], "ingress"))
+        | set(enabled_custom_ports(customs, "ingress", "tcp"))
+    )
     flag = data.get("enabled", True) if enabled is None else enabled
     return {
         "enabled": _as_bool(flag, True),
         "services": locked["services"],
-        "extra_egress_tcp_ports": extra_eg,
-        "extra_ingress_tcp_ports": extra_ing,
+        "custom_services": customs,
+        "extra_egress_tcp_ports": [],
+        "extra_ingress_tcp_ports": [],
         "egress_tcp_ports": eg,
         "ingress_tcp_ports": ing,
+        "egress_udp_ports": enabled_custom_ports(customs, "egress", "udp"),
+        "ingress_udp_ports": enabled_custom_ports(customs, "ingress", "udp"),
     }
 
 
@@ -371,9 +515,17 @@ def panel_closed_session_ports() -> list[int]:
 
 
 def listening_tcp_ports() -> set[int]:
+    return _listening_ports(["ss", "-lntH"])
+
+
+def listening_udp_ports() -> set[int]:
+    return _listening_ports(["ss", "-lnuH"])
+
+
+def _listening_ports(cmd: list[str]) -> set[int]:
     found: set[int] = set()
     try:
-        proc = subprocess.run(["ss", "-lntH"], capture_output=True, text=True, timeout=5)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
     except Exception:
         return found
     for line in (proc.stdout or "").splitlines():
@@ -456,6 +608,43 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
                 "open_ingress": open_ing,
                 "open_egress": open_eg,
                 "status": "; ".join(status),
+                "custom": False,
+                "proto": "tcp",
+            }
+        )
+    listening_tcp = listening_tcp_ports()
+    listening_udp = listening_udp_ports()
+    for custom in composed.get("custom_services") or []:
+        proto = normalize_proto(custom.get("proto"))
+        port = int(custom["port"])
+        running = port in (listening_udp if proto == "udp" else listening_tcp)
+        open_ing = (not fw_enabled) or bool(custom["ingress"] if split else custom["ingress"] or custom["egress"])
+        open_eg = (not fw_enabled) or bool(custom["egress"] if split else custom["ingress"] or custom["egress"])
+        if not split:
+            open_ing = open_eg
+        status = []
+        if open_ing and not running:
+            status.append("порт открыт, служба не запущена")
+        elif running and not open_ing:
+            status.append("запущена, снаружи закрыта")
+        label = custom_service_label(custom.get("name"), port, proto)
+        rows.append(
+            {
+                "id": custom["id"],
+                "label": label,
+                "name": custom.get("name") or "",
+                "port": port,
+                "proto": proto,
+                "ingress": bool(custom["ingress"]),
+                "egress": bool(custom["egress"]),
+                "ingress_locked": False,
+                "egress_locked": False,
+                "port_editable": False,
+                "running": running,
+                "open_ingress": open_ing,
+                "open_egress": open_eg,
+                "status": "; ".join(status),
+                "custom": True,
             }
         )
     composed["service_rows"] = rows
@@ -478,13 +667,44 @@ def self_test() -> None:
     fw = compose_firewall(
         {"enabled": True, "egress_tcp_ports": [22, 2200], "ingress_tcp_ports": [22, 80, 443, 5000, 5001, 2201]}
     )
-    assert fw["extra_egress_tcp_ports"] == [2200]
-    assert fw["extra_ingress_tcp_ports"] == [2201]
+    migrated = {(row["port"], row["proto"]): row for row in fw["custom_services"]}
+    assert migrated[(2200, "tcp")]["egress"] is True
+    assert migrated[(2200, "tcp")]["ingress"] is False
+    assert migrated[(2201, "tcp")]["ingress"] is True
+    assert custom_service_label("", 2200, "tcp") == "Порт 2200/TCP"
+    assert custom_service_label("", 51820, "udp") == "Порт 51820/UDP"
+    assert 2200 in fw["egress_tcp_ports"]
+    assert 2201 in fw["ingress_tcp_ports"]
+    assert fw["extra_egress_tcp_ports"] == []
+    assert fw["extra_ingress_tcp_ports"] == []
     assert 5000 not in fw["ingress_tcp_ports"]
     assert 443 in fw["ingress_tcp_ports"]
     assert fw["services"]["panel"]["ingress"] is True
     assert fw["services"]["panel"]["egress"] is False
     assert fw["services"]["ssh"]["egress"] is True
+    udp_ok = validate_custom_services(
+        [{"name": "", "port": 443, "proto": "udp", "ingress": True, "egress": False}]
+    )
+    assert udp_ok[0]["proto"] == "udp"
+    try:
+        validate_custom_services([{"name": "clash", "port": 443, "proto": "tcp"}])
+        raise AssertionError("tcp 443 must collide with a built-in service")
+    except ValueError:
+        pass
+    fresh = compose_firewall(
+        {
+            "services": fw["services"],
+            "custom_services": [
+                {"id": "custom-tcp-45123", "name": "Проверка", "port": 45123, "proto": "tcp"},
+                {"id": "custom-udp-45124", "name": "", "port": 45124, "proto": "udp", "egress": True},
+            ],
+        }
+    )
+    assert 45123 not in fresh["egress_tcp_ports"]
+    assert 45123 not in fresh["ingress_tcp_ports"]
+    assert fresh["egress_udp_ports"] == [45124]
+    named = next(row for row in fresh["custom_services"] if row["port"] == 45123)
+    assert named["egress"] is False and named["ingress"] is False
     assert locked_egress("panel") is False
     assert locked_egress("http") is False
     assert locked_egress("mtproto") is False
@@ -493,9 +713,10 @@ def self_test() -> None:
     os.environ["AWG_MTPROTO_INSTALLED"] = "1"
     assert panel_https_port() == 5000
     assert reserved_tcp_ports() == [80, 443, 5000]
-    fw = compose_firewall({"services": fw["services"], "extra_ingress_tcp_ports": [2201], "extra_egress_tcp_ports": [2200]})
+    fw = compose_firewall({"services": fw["services"], "custom_services": fw["custom_services"]})
     assert 5000 in fw["ingress_tcp_ports"]
     assert fw["services"]["mtproto"]["ingress"] is True
+    assert any(row["port"] == 2201 for row in fw["custom_services"])
     locked = apply_service_locks(
         {"services": {"panel": {"ingress": False, "egress": True}, "http": {"ingress": False, "egress": True}}}
     )
@@ -516,9 +737,10 @@ def self_test() -> None:
     )
     assert set(opened["egress_tcp_ports"]) >= {22, 80, 443, 5000, 5001}
     payload = firewall_payload(
-        {"services": fw["services"], "extra_ingress_tcp_ports": [2201], "extra_egress_tcp_ports": [2200]},
+        {"services": fw["services"], "custom_services": fw["custom_services"]},
         split=True,
     )
+    assert any(row.get("custom") and row["port"] == 2201 for row in payload["service_rows"])
     mt_row = next(row for row in payload["service_rows"] if row["id"] == "mtproto")
     assert str(mt_row.get("status") or "") in ("", "порт открыт, служба не запущена", "запущена, снаружи закрыта")
     print("self-test ok")

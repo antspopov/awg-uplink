@@ -7,7 +7,7 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270101-7" />
+    <link rel="stylesheet" href="./styles.css?v=20270101-8" />
     <link rel="stylesheet" href="./admin-shell.css?v=20261230-4" />
   </head>
   <body>
@@ -51,7 +51,7 @@
       <div class="admin-shell">
         <nav class="admin-nav" id="adminNav" aria-label="Разделы панели">
           <button type="button" class="admin-nav__btn is-active" data-screen="overview">Обзор</button>
-          <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы</button>
+          <button type="button" class="admin-nav__btn" data-screen="interfaces">Интерфейсы и файрвол</button>
           <button type="button" class="admin-nav__btn" data-screen="access" data-gated="1">Доступ</button>
           <button type="button" class="admin-nav__btn" data-screen="tunnels" data-gated="1">Туннели</button>
           <button type="button" class="admin-nav__btn" data-screen="routing" data-gated="1">Маршрутизация</button>
@@ -219,7 +219,7 @@
 
           <div class="admin-screen" data-screen="interfaces" id="screen-interfaces">
           <div class="panel-head">
-            <h2>Настройка интерфейсов</h2>
+            <h2>Интерфейсы и файрвол</h2>
             <div class="hint">Настройка сетевых параметров сервера.</div>
           </div>
 
@@ -310,15 +310,23 @@
               </div>
               <p class="iface-fw-reserved-note" id="ifaceFwReservedNote"></p>
               <div class="iface-fw-services" id="ifaceFwServices"></div>
-              <div class="row">
+              <div class="iface-fw-add" id="ifaceFwAdd">
                 <div class="field">
-                  <label for="ifaceFwEgressPorts">Другие порты TCP на egress</label>
-                  <input id="ifaceFwEgressPorts" type="text" placeholder="" />
+                  <label for="ifaceFwCustomName">Имя службы</label>
+                  <input id="ifaceFwCustomName" type="text" maxlength="64" placeholder="необязательно" />
                 </div>
-                <div class="field" id="ifaceFwIngressField">
-                  <label for="ifaceFwIngressPorts">Другие порты TCP на ingress</label>
-                  <input id="ifaceFwIngressPorts" type="text" placeholder="" />
+                <div class="field">
+                  <label for="ifaceFwCustomPort">Порт</label>
+                  <input id="ifaceFwCustomPort" type="number" min="1" max="65535" />
                 </div>
+                <div class="field">
+                  <label for="ifaceFwCustomProto">Протокол</label>
+                  <select id="ifaceFwCustomProto">
+                    <option value="tcp">TCP</option>
+                    <option value="udp">UDP</option>
+                  </select>
+                </div>
+                <button class="btn" type="button" id="ifaceFwCustomAdd">Добавить службу</button>
               </div>
             </div>
           </div>
@@ -1093,7 +1101,7 @@
           </div>
           <div class="iface-config-gate__overlay hidden" id="ifaceConfigGateOverlay">
             <div class="iface-config-gate__overlay-text">
-              Сначала заполните и сохраните «Настройка интерфейсов». До этого доступ, туннельный интерфейс, роутинг и остальные разделы недоступны.
+              Сначала заполните и сохраните «Интерфейсы и файрвол». До этого доступ, туннельный интерфейс, роутинг и остальные разделы недоступны.
             </div>
           </div>
           </div>
@@ -1609,7 +1617,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270101-7"></script>
+    <script src="./app.js?v=20270101-8"></script>
   </body>
 </html>
 
