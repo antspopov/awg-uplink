@@ -3873,11 +3873,52 @@ function firewallServiceRows(fw) {
   return [];
 }
 
+function ifaceFwStatusItem(kind, text, title) {
+  const item = document.createElement("div");
+  item.className = "status";
+  if (title) item.title = title;
+  const dot = document.createElement("span");
+  dot.className = "dot " + kind;
+  const label = document.createElement("span");
+  label.className = "status-text";
+  label.textContent = text;
+  item.appendChild(dot);
+  item.appendChild(label);
+  return item;
+}
+
+function ifaceFwToggle(checked, locked, datasetKey, serviceId, title) {
+  const wrap = document.createElement("label");
+  wrap.className = "toggle-switch" + (locked ? " is-locked" : "");
+  wrap.title = title;
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.setAttribute("role", "switch");
+  input.checked = Boolean(checked);
+  input.disabled = Boolean(locked);
+  input.dataset[datasetKey] = serviceId;
+  const slider = document.createElement("span");
+  slider.className = "toggle-switch-slider";
+  slider.setAttribute("aria-hidden", "true");
+  wrap.appendChild(input);
+  wrap.appendChild(slider);
+  return wrap;
+}
+
 function renderIfaceFirewallServices(fw) {
   const box = $("ifaceFwServices");
   if (!box) return;
   const rows = firewallServiceRows(fw);
   box.replaceChildren();
+  if (!rows.length) return;
+  const head = document.createElement("div");
+  head.className = "iface-fw-service iface-fw-service--head";
+  for (const text of ["Служба", "Порт", "Ingress", "Egress", "Статус"]) {
+    const cell = document.createElement("div");
+    cell.textContent = text;
+    head.appendChild(cell);
+  }
+  box.appendChild(head);
   for (const row of rows) {
     const line = document.createElement("div");
     line.className = "iface-fw-service";
@@ -3885,44 +3926,68 @@ function renderIfaceFirewallServices(fw) {
     const name = document.createElement("div");
     name.className = "iface-fw-service__name";
     name.textContent = row.label || row.id;
+    const portWrap = document.createElement("div");
+    portWrap.className = "iface-fw-service__port";
+    const portValue = document.createElement("span");
+    portValue.className = "iface-fw-service__port-value";
+    portValue.textContent = String(row.port || "");
     const port = document.createElement("input");
-    port.className = "iface-fw-service__port";
+    port.className = "iface-fw-service__port-input";
     port.type = "number";
     port.min = "1";
     port.max = "65535";
     port.value = String(row.port || "");
     port.dataset.servicePort = row.id;
-    port.disabled = !row.port_editable;
-    const ingress = document.createElement("label");
-    ingress.className = "iface-fw-service__switch";
-    const ing = document.createElement("input");
-    ing.type = "checkbox";
-    ing.checked = Boolean(row.ingress);
-    ing.disabled = Boolean(row.ingress_locked);
-    ing.dataset.serviceIngress = row.id;
-    ingress.appendChild(ing);
-    ingress.appendChild(document.createTextNode("ingress"));
-    const egress = document.createElement("label");
-    egress.className = "iface-fw-service__switch";
-    const eg = document.createElement("input");
-    eg.type = "checkbox";
-    eg.checked = Boolean(row.egress);
-    eg.disabled = Boolean(row.egress_locked);
-    eg.dataset.serviceEgress = row.id;
-    egress.appendChild(eg);
-    egress.appendChild(document.createTextNode("egress"));
+    port.hidden = true;
+    port.setAttribute("aria-label", "Порт " + (row.label || row.id));
+    portWrap.appendChild(portValue);
+    portWrap.appendChild(port);
+    if (row.port_editable) {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "icon-btn iface-fw-service__edit";
+      edit.dataset.serviceEdit = row.id;
+      edit.title = "Изменить порт";
+      edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));
+      edit.textContent = "✎";
+      edit.addEventListener("click", () => {
+        port.hidden = false;
+        portValue.hidden = true;
+        edit.hidden = true;
+        port.focus();
+        port.select();
+      });
+      port.addEventListener("input", () => {
+        portValue.textContent = port.value;
+      });
+      portWrap.appendChild(edit);
+    }
+    const ingress = document.createElement("div");
+    ingress.className = "iface-fw-service__side";
+    ingress.appendChild(
+      ifaceFwToggle(row.ingress, row.ingress_locked, "serviceIngress", row.id, "Ingress " + (row.label || row.id)),
+    );
+    const egress = document.createElement("div");
+    egress.className = "iface-fw-service__side";
+    egress.appendChild(
+      ifaceFwToggle(row.egress, row.egress_locked, "serviceEgress", row.id, "Egress " + (row.label || row.id)),
+    );
     const status = document.createElement("div");
     status.className = "iface-fw-service__status";
-    const bits = [
-      row.running ? "запущена" : "не запущена",
-      row.open_ingress ? "открыта на ingress" : "закрыта на ingress",
-      row.open_egress ? "открыта на egress" : "закрыта на egress",
-    ];
+    const runningText = row.running ? "запущена" : "не запущена";
+    const ingressText = row.open_ingress ? "открыта на ingress" : "закрыта на ingress";
+    const egressText = row.open_egress ? "открыта на egress" : "закрыта на egress";
     const extra = String(row.status || "").trim();
-    if (extra && extra !== bits[0] && !bits.includes(extra)) bits.push(extra);
-    status.textContent = bits.join("; ");
+    status.appendChild(ifaceFwStatusItem(row.running ? "dot--ok" : "dot--bad", runningText, extra || runningText));
+    status.appendChild(
+      ifaceFwStatusItem(row.open_ingress ? "dot--ok" : "dot--muted", ingressText, extra || ingressText),
+    );
+    status.appendChild(
+      ifaceFwStatusItem(row.open_egress ? "dot--ok" : "dot--muted", egressText, extra || egressText),
+    );
+    if (extra) status.appendChild(ifaceFwStatusItem("dot--warn", extra, extra));
     line.appendChild(name);
-    line.appendChild(port);
+    line.appendChild(portWrap);
     line.appendChild(ingress);
     line.appendChild(egress);
     line.appendChild(status);

@@ -7752,7 +7752,9 @@ def self_test() -> None:
             assert "_iface_roles_swapped(prev, cfg)" in save_src
             assert "if _iface_split_active(cfg):" not in save_src.split("reopen_required", 1)[0][-400:]
             assert "followAnsweredPanelAddress" in app_src
-            assert "bits.includes(extra)" in app_src
+            assert "ifaceFwStatusItem" in app_src
+            assert "iface-fw-service__edit" in app_src
+            assert 'input.setAttribute("role", "switch")' in app_src
             assert "showIfaceReopenNotice(res);" in app_src
             fw_src = (Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-firewall-apply.py").read_text(
                 encoding="utf-8"

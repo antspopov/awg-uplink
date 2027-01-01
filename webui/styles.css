@@ -626,49 +626,91 @@ body::before {
 .iface-fw-services {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 0 0 14px;
+  gap: 0;
+  margin: 0 0 16px;
 }
 
 .iface-fw-service {
   display: grid;
-  grid-template-columns: minmax(110px, 1.1fr) 88px 92px 92px minmax(180px, 1.6fr);
-  gap: 8px;
+  grid-template-columns: minmax(120px, 1fr) 120px 72px 72px minmax(240px, 1.8fr);
+  gap: 12px;
   align-items: center;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.iface-fw-service--head {
+  padding-top: 4px;
+  padding-bottom: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .iface-fw-service__name {
   font-size: 14px;
+  font-weight: 650;
   color: var(--text);
 }
 
 .iface-fw-service__port {
-  width: 100%;
-  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.iface-fw-service__port-value {
+  font-size: 14px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.iface-fw-service__port-input {
+  width: 88px;
+}
+
+.iface-fw-service__edit {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.iface-fw-service__side {
+  display: flex;
+  justify-content: flex-start;
 }
 
 .iface-fw-service__status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.iface-fw-service__status .status {
+  gap: 6px;
   font-size: 12px;
-  line-height: 1.35;
-  color: var(--muted);
+}
+
+.iface-fw-service__status .dot {
+  width: 7px;
+  height: 7px;
+  box-shadow: none;
 }
 
 @media (max-width: 860px) {
   .iface-fw-service {
-    grid-template-columns: 1fr 88px;
+    grid-template-columns: 1fr 1fr;
   }
-}
-
-.iface-fw-service__switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text);
+  .iface-fw-service--head {
+    display: none;
+  }
+  .iface-fw-service__status {
+    grid-column: 1 / -1;
+  }
 }
 
 .iface-reopen-notice {
