@@ -2725,7 +2725,18 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if "enabled" in fw_body:
             cur["enabled"] = self._coerce_firewall_enabled(fw_body.get("enabled"))
         if isinstance(fw_body.get("services"), dict):
-            cur["services"] = fw_body.get("services")
+            incoming = dict(fw_body.get("services"))
+            prev_services = cur.get("services") if isinstance(cur.get("services"), dict) else {}
+            ports_now = fwsvc.service_ports()
+            for sid in fwsvc.SERVICE_IDS:
+                if fwsvc.service_available(sid, ports_now):
+                    continue
+                prev_row = prev_services.get(sid) if isinstance(prev_services.get(sid), dict) else {}
+                incoming[sid] = {
+                    "ingress": bool(prev_row.get("ingress")),
+                    "egress": bool(prev_row.get("egress")),
+                }
+            cur["services"] = incoming
         if "custom_services" in fw_body:
             try:
                 cur["custom_services"] = fwsvc.validate_custom_services(fw_body.get("custom_services"))

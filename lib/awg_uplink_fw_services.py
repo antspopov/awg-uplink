@@ -185,6 +185,13 @@ def locked_ingress(service_id: str) -> bool:
     return False
 
 
+def service_available(service_id: str, ports: dict[str, int] | None = None) -> bool:
+    """Встроенная служба доступна, только если она установлена и запущена."""
+    if service_id == "mtproto" and not mtproto_installed():
+        return False
+    return service_running(service_id, ports)
+
+
 def locked_egress(service_id: str) -> bool:
     """На egress службы по умолчанию выключены, но оператор может их включить."""
     return False
@@ -449,6 +456,7 @@ def apply_service_locks(fw: dict) -> dict:
             ingress = True
         if sid == "mtproto" and not mtproto_installed():
             ingress = False
+            egress = False
         services[sid] = {"ingress": ingress, "egress": egress}
     out["services"] = services
     return out
@@ -585,6 +593,7 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
     for sid in SERVICE_IDS:
         row = composed["services"][sid]
         running = service_running(sid, ports)
+        available = service_available(sid, ports)
         open_ing = (not fw_enabled) or bool(row["ingress"] if split else row["ingress"] or row["egress"])
         open_eg = (not fw_enabled) or bool(row["egress"] if split else row["ingress"] or row["egress"])
         if not split:
@@ -601,9 +610,9 @@ def firewall_payload(fw: dict | None, *, split: bool, fw_enabled: bool = True) -
                 "port": ports[sid],
                 "ingress": bool(row["ingress"]),
                 "egress": bool(row["egress"]),
-                "ingress_locked": locked_ingress(sid) or (sid == "mtproto" and not mtproto_installed()),
-                "egress_locked": locked_egress(sid),
-                "port_editable": port_editable(sid),
+                "ingress_locked": locked_ingress(sid) or not available,
+                "egress_locked": locked_egress(sid) or not available,
+                "port_editable": port_editable(sid) and available,
                 "running": running,
                 "open_ingress": open_ing,
                 "open_egress": open_eg,
@@ -743,6 +752,18 @@ def self_test() -> None:
     assert any(row.get("custom") and row["port"] == 2201 for row in payload["service_rows"])
     mt_row = next(row for row in payload["service_rows"] if row["id"] == "mtproto")
     assert str(mt_row.get("status") or "") in ("", "порт открыт, служба не запущена", "запущена, снаружи закрыта")
+    os.environ["AWG_MTPROTO_INSTALLED"] = "0"
+    off = apply_service_locks(
+        {"services": {"mtproto": {"ingress": True, "egress": True}, "panel": {"ingress": True, "egress": False}}}
+    )
+    assert off["services"]["mtproto"]["ingress"] is False
+    assert off["services"]["mtproto"]["egress"] is False
+    off_payload = firewall_payload({"services": off["services"]}, split=True)
+    off_mt = next(row for row in off_payload["service_rows"] if row["id"] == "mtproto")
+    assert off_mt["ingress_locked"] is True
+    assert off_mt["egress_locked"] is True
+    assert off_mt["ingress"] is False
+    assert off_mt["egress"] is False
     print("self-test ok")
 
 
