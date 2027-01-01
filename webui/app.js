@@ -3945,7 +3945,7 @@ function renderIfaceFirewallServices(fw) {
     if (row.port_editable) {
       const edit = document.createElement("button");
       edit.type = "button";
-      edit.className = "icon-btn iface-fw-service__edit";
+      edit.className = "mini-btn user-action iface-fw-service__edit";
       edit.dataset.serviceEdit = row.id;
       edit.title = "Изменить порт";
       edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));

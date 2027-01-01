@@ -7754,6 +7754,7 @@ def self_test() -> None:
             assert "followAnsweredPanelAddress" in app_src
             assert "ifaceFwStatusItem" in app_src
             assert "iface-fw-service__edit" in app_src
+            assert "mini-btn user-action iface-fw-service__edit" in app_src
             assert 'input.setAttribute("role", "switch")' in app_src
             assert "showIfaceReopenNotice(res);" in app_src
             fw_src = (Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-firewall-apply.py").read_text(

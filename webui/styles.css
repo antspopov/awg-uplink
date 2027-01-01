@@ -632,7 +632,7 @@ body::before {
 
 .iface-fw-service {
   display: grid;
-  grid-template-columns: minmax(120px, 1fr) 120px 72px 72px minmax(240px, 1.8fr);
+  grid-template-columns: minmax(120px, 1fr) 150px 72px 72px minmax(240px, 1.8fr);
   gap: 12px;
   align-items: center;
   padding: 12px 0;
@@ -671,11 +671,9 @@ body::before {
 }
 
 .iface-fw-service__edit {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
+  min-width: 36px;
+  padding: 0 8px;
   font-size: 14px;
-  line-height: 1;
 }
 
 .iface-fw-service__side {
