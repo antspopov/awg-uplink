@@ -186,7 +186,8 @@ def locked_ingress(service_id: str) -> bool:
 
 
 def locked_egress(service_id: str) -> bool:
-    return service_id in ("http", "mtproto", "panel", "notifications")
+    """На egress службы по умолчанию выключены, но оператор может их включить."""
+    return False
 
 
 def port_editable(service_id: str) -> bool:
@@ -206,7 +207,7 @@ def default_service_switches() -> dict[str, dict[str, bool]]:
         "mtproto": {"ingress": installed, "egress": False},
         "panel": {"ingress": True, "egress": False},
         "notifications": {"ingress": True, "egress": False},
-        "ssh": {"ingress": True, "egress": True},
+        "ssh": {"ingress": True, "egress": False},
     }
 
 
@@ -310,8 +311,6 @@ def apply_service_locks(fw: dict) -> dict:
             ingress = True
         if sid == "mtproto" and not mtproto_installed():
             ingress = False
-        if locked_egress(sid):
-            egress = False
         services[sid] = {"ingress": ingress, "egress": egress}
     out["services"] = services
     return out
@@ -486,6 +485,11 @@ def self_test() -> None:
     assert fw["services"]["panel"]["ingress"] is True
     assert fw["services"]["panel"]["egress"] is False
     assert fw["services"]["ssh"]["egress"] is True
+    assert locked_egress("panel") is False
+    assert locked_egress("http") is False
+    assert locked_egress("mtproto") is False
+    assert locked_egress("notifications") is False
+    assert locked_egress("ssh") is False
     os.environ["AWG_MTPROTO_INSTALLED"] = "1"
     assert panel_https_port() == 5000
     assert reserved_tcp_ports() == [80, 443, 5000]
@@ -497,7 +501,20 @@ def self_test() -> None:
     )
     assert locked["services"]["panel"]["ingress"] is True
     assert locked["services"]["http"]["ingress"] is True
-    assert locked["services"]["panel"]["egress"] is False
+    assert locked["services"]["panel"]["egress"] is True
+    assert locked["services"]["http"]["egress"] is True
+    opened = compose_firewall(
+        {
+            "services": {
+                "http": {"ingress": True, "egress": True},
+                "mtproto": {"ingress": False, "egress": True},
+                "panel": {"ingress": True, "egress": True},
+                "notifications": {"ingress": True, "egress": True},
+                "ssh": {"ingress": True, "egress": True},
+            }
+        }
+    )
+    assert set(opened["egress_tcp_ports"]) >= {22, 80, 443, 5000, 5001}
     payload = firewall_payload(
         {"services": fw["services"], "extra_ingress_tcp_ports": [2201], "extra_egress_tcp_ports": [2200]},
         split=True,

@@ -15,8 +15,8 @@
 Пока MTProto не установлен, панель слушает 443, а 5000 не открывается. После установки MTProto
 панель переходит на свой порт, по умолчанию 5000, и 443 остаётся входом MTProto.
 Split — разные интерфейсы или два разных адреса, в том числе на одной сетевой карте.
-При split панель, HTTP, MTProto и уведомления на egress закрыты.
-Уже открытые сессии на этих портах egress тоже закрываются: UFW и nft пропускают
+При split службы на egress по умолчанию закрыты, пока оператор не включит их.
+Уже открытые сессии на закрытых портах egress тоже закрываются: UFW и nft пропускают
 established, поэтому после смены ролей старая вкладка иначе продолжает открывать панель.
 Закрытие этих сессий откладывается, чтобы вкладка успела показать уведомление
 с адресом ingress. Новые соединения на egress закрываются сразу.
@@ -230,9 +230,8 @@ def effective_fw_ports(
 ) -> tuple[list[int], list[int]]:
     """Порты для UFW/nft: замки служб на ingress при split, иначе на общем egress."""
     reserved = set(reserved_tcp_ports())
-    locked_off_egress = set(fwsvc.panel_closed_session_ports()) | reserved
     if firewall_split_active(egress, ing_en, ingress, egress_ip, ingress_ip):
-        eg = sorted({p for p in eg_ports if p not in locked_off_egress})
+        eg = sorted(set(eg_ports))
         ing_set = set(ing_ports) | reserved
         if not fwsvc.mtproto_installed():
             stale = fwsvc.stored_panel_port_after_mtproto()
@@ -677,13 +676,17 @@ COMMIT
     assert not firewall_split_active("eth0", True, "eth0", "192.168.0.84", "192.168.0.84")
     assert not firewall_split_active("eth0", False, "eth0", "192.168.0.84", "192.168.0.109")
     eg, ing = effective_fw_ports(
-        "ens4", True, "ens3", [22, 80, 443, 5000, 5001], [], "192.168.0.84", "192.168.0.109"
+        "ens4", True, "ens3", [22], [], "192.168.0.84", "192.168.0.109"
     )
     assert eg == [22]
     assert reserved.issubset(set(ing))
     assert 5000 not in ing
     eg, ing = effective_fw_ports(
-        "eth0", True, "eth0", [22, 80, 443, 5000, 5001], [22], "10.0.0.2", "10.0.0.3"
+        "ens4", True, "ens3", [22, 80, 443, 5000, 5001], [], "192.168.0.84", "192.168.0.109"
+    )
+    assert eg == [22, 80, 443, 5001]
+    eg, ing = effective_fw_ports(
+        "eth0", True, "eth0", [22], [22], "10.0.0.2", "10.0.0.3"
     )
     assert eg == [22]
     assert reserved.issubset(set(ing))
@@ -694,6 +697,10 @@ COMMIT
     os.environ["AWG_MTPROTO_INSTALLED"] = "1"
     reserved_mt = set(reserved_tcp_ports())
     assert reserved_mt == {80, 443, 5000}
+    eg_mt, _ing_mt = effective_fw_ports(
+        "ens4", True, "ens3", [22, 5000], [], "192.168.0.84", "192.168.0.109"
+    )
+    assert 5000 in eg_mt
     closed_mt = closed_egress_session_ports([22], True)
     assert 5000 in closed_mt and 443 in closed_mt
     assert closed_egress_session_ports([22], False) == []
