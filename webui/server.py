@@ -2904,6 +2904,10 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         )
         self._send_bytes(200, html.encode("utf-8"), "text/html; charset=utf-8")
 
+    def _serve_admin_page(self):
+        raw = (_webui_dir() / "admin.html").read_bytes()
+        self._send_bytes(200, raw, "text/html; charset=utf-8")
+
     def _serve_login_page(self):
         raw = (_webui_dir() / "login.html").read_text(encoding="utf-8")
         meta = self._load_cover_meta()
@@ -5836,6 +5840,37 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         self._install_iface_runtime()
         return self._api_dns_save(body)
 
+    def _refresh_dns_domain_lists(self) -> dict:
+        _run(["systemctl", "daemon-reload"], timeout=3.0)
+        _run(["systemctl", "enable", "awg-uplink-dns-refresh.timer"], timeout=3.0)
+        _run(["systemctl", "start", "awg-uplink-dns-refresh.timer"], timeout=3.0)
+        rc, out, err = _run(["systemctl", "start", "awg-uplink-dns-refresh.service"], timeout=180.0)
+        if rc != 0:
+            msg = (err or out or "awg-uplink-dns-refresh.service failed").strip()
+            self._notify_service_start_error("awg-uplink-dns-refresh.service", msg)
+            raise RuntimeError(msg)
+        return self._dns_config_payload()
+
+    def _op_dns_lists_refresh(self, body: dict) -> dict:
+        return self._refresh_dns_domain_lists()
+
+    def _op_geo_lists_refresh(self, body: dict) -> dict:
+        cfg = self._load_iface_config()
+        if not isinstance(cfg, dict):
+            cfg = {}
+        else:
+            cfg = dict(cfg)
+        cfg["geo"] = self._load_geo_config()
+        self._apply_geo_ip_runtime(cfg, run_refresh_now=True)
+        self._apply_geo_domain_runtime(cfg, run_refresh_now=True)
+        loaded = self._load_iface_config()
+        if isinstance(loaded, dict):
+            loaded = dict(loaded)
+            loaded["geo"] = self._load_geo_config()
+        else:
+            loaded = {"geo": self._load_geo_config()}
+        return {"ok": True, "config": loaded}
+
     def _op_netplan_save(self, body: dict) -> dict:
         cfg_text = str(body.get("config_text", ""))
         if not cfg_text.strip():
@@ -6839,8 +6874,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if sp == "/index.html" or (sp == "/" and not logged_in):
             return self._serve_cover_page()
         if sp == "/" or sp == "/app" or sp == "/app/" or sp == "/admin.html":
-            self.path = self._base_path + "admin.html"
-            return super().do_GET()
+            return self._serve_admin_page()
 
         if sp.endswith(".py") or sp.endswith(".pyc") or "/__pycache__/" in sp:
             self.send_response(404)
@@ -6910,8 +6944,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             if sp == "/index.html" or (sp == "/" and not logged_in):
                 return self._serve_cover_page()
             if sp == "/" or sp == "/app" or sp == "/app/" or sp == "/admin.html":
-                self.path = self._base_path + "admin.html"
-                return super().do_HEAD()
+                return self._serve_admin_page()
 
             if sp.endswith(".py") or sp.endswith(".pyc") or "/__pycache__/" in sp:
                 self.send_response(404)
@@ -7034,6 +7067,20 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 return self._send_text(401, "Unauthorized")
             body = self._read_json_body()
             task_id = self._start_async_op("dns-save", lambda: self._op_dns_save(body))
+            return self._send_json(202, {"ok": True, "task_id": task_id})
+
+        if sp == "/api/dns/lists/refresh":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            task_id = self._start_async_op("dns-lists-refresh", lambda: self._op_dns_lists_refresh(body))
+            return self._send_json(202, {"ok": True, "task_id": task_id})
+
+        if sp == "/api/geo/lists/refresh":
+            if self._auth_enabled and not self._session_user():
+                return self._send_text(401, "Unauthorized")
+            body = self._read_json_body()
+            task_id = self._start_async_op("geo-lists-refresh", lambda: self._op_geo_lists_refresh(body))
             return self._send_json(202, {"ok": True, "task_id": task_id})
 
         if sp == "/api/notifications/save":
@@ -7889,6 +7936,18 @@ def self_test() -> None:
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
             assert "btn--save" in admin_src
+            assert 'id="dnsListsRefreshBtn"' in admin_src
+            assert 'id="geoListsRefreshBtn"' in admin_src
+            assert "dnsApplyBtn" in admin_src and "disabled>Сохранить</button>" in admin_src
+            assert "saveFormCanApply" in app_src
+            assert "redirectToWebUiLogin" in app_src
+            assert 'window.location.href = basePath();' in app_src
+            assert "/api/dns/lists/refresh" in app_src
+            assert "/api/geo/lists/refresh" in app_src
+            assert "login.html?next=" not in app_src
+            assert "def _serve_admin_page" in server_src
+            assert "def _op_dns_lists_refresh" in server_src
+            assert "def _op_geo_lists_refresh" in server_src
             css_src = (Path(__file__).resolve().parent / "styles.css").read_text(encoding="utf-8")
             assert "#mtpUsersBody .mtp-user-actions" in css_src
             assert "flex-wrap: nowrap !important;" in css_src
