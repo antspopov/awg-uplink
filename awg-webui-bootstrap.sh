@@ -1018,6 +1018,9 @@ if [[ -f "$ROOTDIR/VERSION" ]]; then
   install -m 644 "$ROOTDIR/VERSION" "$APP_ROOT/VERSION"
   stamp_dev_install_version
 fi
+if [[ -f "$ROOTDIR/UPDATE_CHANNEL" ]]; then
+  install -m 644 "$ROOTDIR/UPDATE_CHANNEL" "$APP_ROOT/UPDATE_CHANNEL"
+fi
 install -m 755 "$ROOTDIR/awg-webui-bootstrap.sh" "$APP_ROOT/awg-webui-bootstrap.sh"
 
 log "Installing runtime source files..."

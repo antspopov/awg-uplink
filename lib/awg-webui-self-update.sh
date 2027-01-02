@@ -4,7 +4,24 @@
 set -euo pipefail
 
 REPO="${1:-antspopov/awg-uplink}"
-REF="${2:-main}"
+configured_channel=""
+if [[ -f /opt/awg-uplink/UPDATE_CHANNEL ]]; then
+  configured_channel=$(tr -d '[:space:]' </opt/awg-uplink/UPDATE_CHANNEL | tr '[:upper:]' '[:lower:]')
+fi
+if [[ "$configured_channel" == "develop" ]]; then
+  configured_channel="dev"
+fi
+if [[ "$configured_channel" != "dev" && "$configured_channel" != "main" ]]; then
+  configured_channel="${AWG_UPLINK_UPDATE_BRANCH:-${2:-dev}}"
+  configured_channel=$(printf '%s' "$configured_channel" | tr '[:upper:]' '[:lower:]')
+  if [[ "$configured_channel" == "develop" ]]; then
+    configured_channel="dev"
+  fi
+  if [[ "$configured_channel" != "main" ]]; then
+    configured_channel="dev"
+  fi
+fi
+REF="$configured_channel"
 LOG="${AWG_WEBUI_UPDATE_LOG:-/var/lib/awg-uplink-webui/self-update.log}"
 
 if [[ ${EUID:-0} -ne 0 ]]; then

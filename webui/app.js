@@ -347,50 +347,12 @@ function applyAppVersionLabels(metricsVersion) {
   if (foot) foot.textContent = label;
 }
 
-let __updateBranchDirty = false;
-let __updateBranchSaving = false;
-
-function normalizeUpdateChannel(channel) {
-  const v = String(channel || "").trim().toLowerCase();
-  return v === "dev" || v === "develop" ? "dev" : "main";
-}
-
-function applyUpdateBranchChoice(channel) {
-  const sel = document.getElementById("footerUpdateBranch");
-  if (!sel || __updateBranchDirty || __updateBranchSaving) return;
-  const next = normalizeUpdateChannel(channel);
-  if (sel.value !== next) sel.value = next;
-}
-
 function showFooterUpdateError(text) {
   const el = document.getElementById("footerUpdateError");
   if (!el) return;
   const msg = String(text || "").trim();
   el.textContent = msg;
   el.classList.toggle("hidden", !msg);
-}
-
-function initUpdateBranchChoice() {
-  const sel = document.getElementById("footerUpdateBranch");
-  if (!sel) return;
-  sel.addEventListener("change", async () => {
-    const next = normalizeUpdateChannel(sel.value);
-    sel.value = next;
-    __updateBranchDirty = true;
-    __updateBranchSaving = true;
-    try {
-      await postJson("/api/update/branch", { branch: next });
-      toast("Ветка обновления сохранена.", "ok");
-      if (window.__awgState) await refreshSystemMetrics(window.__awgState);
-    } catch (e) {
-      const msg = String((e && e.message) || e || "не удалось сохранить ветку");
-      toast(msg, "err", 7000);
-      showFooterUpdateError(msg);
-    } finally {
-      __updateBranchSaving = false;
-      __updateBranchDirty = false;
-    }
-  });
 }
 
 /** Session expired or missing: return to the public cover, not the login form. */
@@ -770,7 +732,7 @@ function initWebUiUpdateBanner() {
     $("webuiUpdateCurrentVer").textContent = inf.current || "—";
     $("webuiUpdateLatestVer").textContent = inf.latest || "—";
     $("webuiUpdateRepoLabel").textContent = inf.repo || "—";
-    $("webuiUpdateBranchLabel").textContent = inf.branch || "main";
+    $("webuiUpdateBranchLabel").textContent = inf.branch || inf.channel || "dev";
     const changesLabel = $("webuiUpdateChangesLabel");
     if (changesLabel) changesLabel.textContent = "Изменения";
     renderWebUiUpdateChanges(inf);
@@ -2765,7 +2727,6 @@ async function refreshSystemMetrics(state) {
       commits: Array.isArray(m.update_commits) ? m.update_commits : [],
     };
     applyAppVersionLabels(m.update_current_version);
-    applyUpdateBranchChoice(m.update_channel || m.update_branch);
     showFooterUpdateError(m.update_last_error || m.update_check_error || "");
 
     const fwToggle = document.getElementById("ifaceFwEnabled");
@@ -6071,7 +6032,6 @@ async function main() {
   }
 
   applyAppVersionLabels("");
-  initUpdateBranchChoice();
   initDeleteConfirm();
   initDialogDefaultEnter();
   initAdminNav();

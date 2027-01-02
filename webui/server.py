@@ -426,6 +426,20 @@ def _dev_commit_sidecar_path() -> Path:
     return Path(__file__).resolve().parent.parent / ".dev-commit"
 
 
+def _update_channel_path() -> Path:
+    return Path(__file__).resolve().parent.parent / "UPDATE_CHANNEL"
+
+
+def _configured_update_channel() -> str:
+    """One panel parameter: UPDATE_CHANNEL next to VERSION. This tree is dev."""
+    raw = _read_text(str(_update_channel_path()), "").strip().lower()
+    if raw in ("dev", "develop"):
+        return "dev"
+    if raw == "main":
+        return "main"
+    return _UPDATE_CHANNEL_DEFAULT
+
+
 def _restore_dev_version_commit() -> None:
     """If VERSION is 2.0.0-dev without a commit, write the short commit back."""
     cur = _read_installed_app_version()
@@ -731,7 +745,7 @@ _UPDATE_CHECK_LOCK = threading.Lock()
 _UPDATE_CHECK_CACHE: dict[str, tuple[float, dict]] = {}
 _UPDATE_CHECK_TTL_SEC = 120.0
 _UPDATE_SETTINGS_LOCK = threading.Lock()
-_UPDATE_CHANNEL_CHOICES = ("main", "dev")
+_UPDATE_CHANNEL_DEFAULT = "dev"
 
 
 def _sanitize_tunnel_config(cfg_text: str) -> str:
@@ -5057,18 +5071,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         payload = dict(data) if isinstance(data, dict) else {}
         _write_text(self._webui_update_json(), json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
-    def _update_channel_from_env(self) -> str:
-        br = (os.environ.get("AWG_UI_UPDATE_BRANCH") or "main").strip().lower() or "main"
-        if br in ("dev", "develop"):
-            return "dev"
-        return "main"
-
     def _saved_update_channel(self) -> str:
-        data = self._load_update_settings()
-        ch = str(data.get("channel") or "").strip().lower()
-        if ch in _UPDATE_CHANNEL_CHOICES:
-            return ch
-        return self._update_channel_from_env()
+        return _configured_update_channel()
 
     def _resolve_update_git_branch(self, channel: str) -> str:
         return "dev" if channel == "dev" else "main"
@@ -5087,7 +5091,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _set_update_last_error(self, error: str) -> None:
         with _UPDATE_SETTINGS_LOCK:
             data = self._load_update_settings()
-            data["channel"] = self._saved_update_channel()
+            data.pop("channel", None)
             err = str(error or "").strip()
             if err:
                 data["last_error"] = err[-8000:]
@@ -5098,25 +5102,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             self._save_update_settings(data)
 
     def _api_update_save_branch(self, body: dict):
-        channel = str((body or {}).get("branch") or "").strip().lower()
-        if channel not in _UPDATE_CHANNEL_CHOICES:
-            return self._send_text(400, "branch must be main or dev")
-        with _UPDATE_SETTINGS_LOCK:
-            data = self._load_update_settings()
-            data["channel"] = channel
-            self._save_update_settings(data)
-        with _UPDATE_CHECK_LOCK:
-            _UPDATE_CHECK_CACHE.clear()
-        repo, git_branch = self._update_repo_and_branch()
-        return self._send_json(
-            200,
-            {
-                "ok": True,
-                "update_channel": channel,
-                "update_branch": git_branch,
-                "update_repo": repo,
-            },
-        )
+        return self._send_text(403, "Канал обновления задаётся параметром панели и из браузера не меняется.")
 
     def _update_checks_enabled(self) -> bool:
         return _env_bool("AWG_UI_UPDATE_CHECK", True)
@@ -5182,7 +5168,6 @@ class WebUIHandler(SimpleHTTPRequestHandler):
             "update_repo": repo,
             "update_channel": channel,
             "update_branch": branch,
-            "update_branch_choices": list(_UPDATE_CHANNEL_CHOICES),
             "update_current_version": self._read_local_version(),
             "update_latest_version": "",
             "update_available": False,
@@ -5250,7 +5235,7 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         if not info.get("update_available"):
             raise RuntimeError("Нет доступной новой версии.")
         repo = str(info.get("update_repo") or "antspopov/awg-uplink")
-        branch = str(info.get("update_branch") or "main")
+        branch = str(info.get("update_branch") or self._resolve_update_git_branch(self._saved_update_channel()))
         env = os.environ.copy()
         env.setdefault("DEBIAN_FRONTEND", "noninteractive")
         env["AWG_UPLINK_REPO"] = repo
