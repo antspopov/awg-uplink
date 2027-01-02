@@ -70,12 +70,33 @@ const SAVE_WATCH = {
   cover: { btn: "coverSaveBtn", notice: "coverSaveNotice" },
 };
 window.__savedPanelForms = window.__savedPanelForms || {};
+window.__panelFormLoaded = window.__panelFormLoaded || {};
+window.__dialogSaveBaselines = window.__dialogSaveBaselines || {};
 
 function fieldValue(id) {
   const el = document.getElementById(id);
   if (!el) return "";
   if (el.type === "checkbox") return el.checked ? "1" : "0";
   return String(el.value || "");
+}
+
+function panelFormIsLoaded(key) {
+  if (key === "routing") {
+    return Boolean(window.__awgState && window.__awgState.routingFormLoaded);
+  }
+  return Boolean(window.__panelFormLoaded[key]);
+}
+
+function markPanelFormLoaded(key) {
+  if (key === "routing") {
+    if (window.__awgState) window.__awgState.routingFormLoaded = true;
+    return;
+  }
+  window.__panelFormLoaded[key] = true;
+}
+
+function saveFormCanApply(key) {
+  return panelFormIsLoaded(key) && saveFormIsDirty(key);
 }
 
 function currentSaveSnapshot(key) {
@@ -118,7 +139,12 @@ function currentSaveSnapshot(key) {
     });
   }
   if (key === "dns") {
-    return window.__dnsPanelDirty ? "dirty" : "clean";
+    return JSON.stringify({
+      upstream: fieldValue("dnsUpstreamTa"),
+      dnscrypt: fieldValue("dnsDnscryptTa"),
+      watch: fieldValue("dnsAmneziaWatchToggle"),
+      lock: fieldValue("dnsTransportLockToggle"),
+    });
   }
   if (key === "notify") {
     return JSON.stringify({
@@ -140,10 +166,10 @@ function currentSaveSnapshot(key) {
 }
 
 function saveFormIsDirty(key) {
-  if (key === "dns") return Boolean(window.__dnsPanelDirty);
+  if (!panelFormIsLoaded(key) && key !== "routing") return false;
   if (key === "routing") {
     const state = window.__awgState;
-    if (!state) return false;
+    if (!state || !state.routingFormLoaded) return false;
     if ((state.routeMode || "") !== (state.persistedRouteMode || "")) return true;
     if (state.routeMode !== "georouting") return false;
     return geoSettingsFingerprint(state.geo) !== state.savedGeoFingerprint;
@@ -165,17 +191,127 @@ function setSaveNeeded(key, needed) {
   }
 }
 
+function syncSaveButtonEnabled(key) {
+  const spec = SAVE_WATCH[key];
+  if (!spec) return;
+  const btn = document.getElementById(spec.btn);
+  if (!btn) return;
+  if (key === "routing") {
+    if (!panelFormIsLoaded("routing")) btn.disabled = true;
+    return;
+  }
+  btn.disabled = !saveFormCanApply(key);
+}
+
 function refreshSaveNeeded(key) {
-  setSaveNeeded(key, saveFormIsDirty(key));
+  const dirty = saveFormIsDirty(key);
+  setSaveNeeded(key, dirty);
+  syncSaveButtonEnabled(key);
 }
 
 function captureSaveSnapshot(key) {
-  if (key === "dns") {
-    window.__dnsPanelDirty = false;
-  } else {
+  if (key !== "dns" && key !== "routing") {
     window.__savedPanelForms[key] = currentSaveSnapshot(key);
   }
+  if (key === "dns") {
+    window.__savedPanelForms[key] = currentSaveSnapshot(key);
+    window.__dnsPanelDirty = false;
+  }
+  markPanelFormLoaded(key);
   setSaveNeeded(key, false);
+  syncSaveButtonEnabled(key);
+}
+
+const DIALOG_SAVE = {
+  ifacePort: {
+    btn: "ifacePortModalSaveBtn",
+    fields: ["ifacePortModalInput"],
+    snapshot: () => fieldValue("ifacePortModalInput").trim(),
+  },
+  import: {
+    btn: "importModalSaveBtn",
+    fields: ["confText"],
+    snapshot: () => fieldValue("confText"),
+  },
+  mtpUser: {
+    btn: "mtpUserSaveBtn",
+    fields: ["mtpUserName", "mtpUserSecret"],
+    snapshot: () =>
+      JSON.stringify({
+        name: fieldValue("mtpUserName").trim(),
+        secret: fieldValue("mtpUserSecret").trim(),
+      }),
+  },
+  mtpConfig: {
+    btn: "mtpConfigSaveBtn",
+    fields: ["mtpConfigText"],
+    snapshot: () => fieldValue("mtpConfigText"),
+  },
+  geoList: {
+    btn: "geoListSaveBtn",
+    fields: ["geoListText"],
+    snapshot: () => fieldValue("geoListText"),
+  },
+  netplan: {
+    btn: "netplanSaveBtn",
+    fields: ["netplanText"],
+    snapshot: () => fieldValue("netplanText"),
+  },
+  panelAdmin: {
+    btn: "panelAdminSaveBtn",
+    fields: ["panelAdminUsername", "panelAdminPassword"],
+    snapshot: () =>
+      JSON.stringify({
+        mode: typeof panelAdminModalMode === "string" ? panelAdminModalMode : "",
+        user: fieldValue("panelAdminUsername").trim(),
+        pass: fieldValue("panelAdminPassword"),
+      }),
+  },
+  amneziaUser: {
+    btn: "amneziaUserSaveBtn",
+    fields: ["amneziaUserName", "amneziaUserContainer"],
+    snapshot: () =>
+      JSON.stringify({
+        mode: typeof amneziaUserModalMode === "string" ? amneziaUserModalMode : "",
+        name: fieldValue("amneziaUserName").trim(),
+        container: fieldValue("amneziaUserContainer"),
+      }),
+  },
+};
+
+function dialogSaveIsDirty(key) {
+  const baseline = window.__dialogSaveBaselines[key];
+  if (typeof baseline !== "string") return false;
+  const spec = DIALOG_SAVE[key];
+  if (!spec) return false;
+  return spec.snapshot() !== baseline;
+}
+
+function refreshDialogSave(key) {
+  const spec = DIALOG_SAVE[key];
+  if (!spec) return;
+  const btn = document.getElementById(spec.btn);
+  if (btn) btn.disabled = !dialogSaveIsDirty(key);
+}
+
+function captureDialogSave(key) {
+  const spec = DIALOG_SAVE[key];
+  if (!spec) return;
+  window.__dialogSaveBaselines[key] = spec.snapshot();
+  refreshDialogSave(key);
+}
+
+function initDialogSaveWatchers() {
+  for (const [key, spec] of Object.entries(DIALOG_SAVE)) {
+    const bump = () => refreshDialogSave(key);
+    for (const id of spec.fields) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      el.addEventListener("input", bump);
+      el.addEventListener("change", bump);
+    }
+    refreshDialogSave(key);
+  }
 }
 
 function refreshAllSaveNeeded() {
@@ -187,6 +323,7 @@ function initSaveWatchers() {
     interfaces: "screen-interfaces",
     access: "screen-access",
     tunnels: "screen-tunnels",
+    dns: "screen-dns",
     notify: "screen-notify",
     cover: "screen-cover",
   };
@@ -256,14 +393,9 @@ function initUpdateBranchChoice() {
   });
 }
 
-/** Session expired or server restarted in-memory sessions — send user to login. */
+/** Session expired or missing: return to the public cover, not the login form. */
 function redirectToWebUiLogin() {
-  try {
-    const next = encodeURIComponent(`${window.location.pathname}${window.location.search || ""}`);
-    window.location.href = `${basePath()}login.html?next=${next}`;
-  } catch {
-    window.location.href = `${basePath()}login.html`;
-  }
+  window.location.href = basePath();
 }
 
 function fmtBytesPerSec(n) {
@@ -1375,12 +1507,14 @@ function initAmneziaPanel() {
     $("amneziaUserContainer").disabled = false;
     $("amneziaUserModalError").textContent = "";
     $("amneziaUserModalError").classList.add("hidden");
+    captureDialogSave("amneziaUser");
     openModal("amneziaUserModalOverlay");
     $("amneziaUserName").focus();
   });
   $("amneziaUserModalCloseBtn").addEventListener("click", () => closeModal("amneziaUserModalOverlay"));
   $("amneziaUserCancelBtn").addEventListener("click", () => closeModal("amneziaUserModalOverlay"));
   $("amneziaUserSaveBtn").addEventListener("click", async () => {
+    if (!dialogSaveIsDirty("amneziaUser")) return;
     const name = $("amneziaUserName").value;
     const container = $("amneziaUserContainer").value;
     const errBox = $("amneziaUserModalError");
@@ -1460,6 +1594,7 @@ function initAmneziaPanel() {
       $("amneziaUserModalError").classList.add("hidden");
       $("amneziaUserContainer").value = amneziaRenameTarget.container;
       $("amneziaUserContainer").disabled = true;
+      captureDialogSave("amneziaUser");
       openModal("amneziaUserModalOverlay");
       return;
     }
@@ -1596,6 +1731,7 @@ function openPanelAdminModal(mode, username = "") {
   openModal("panelAdminModalOverlay");
   if (mode === "password") $("panelAdminPassword").focus();
   else $("panelAdminUsername").focus();
+  captureDialogSave("panelAdmin");
 }
 
 function initPanelAdmins() {
@@ -1603,6 +1739,7 @@ function initPanelAdmins() {
   $("panelAdminModalCloseBtn").addEventListener("click", () => closeModal("panelAdminModalOverlay"));
   $("panelAdminCancelBtn").addEventListener("click", () => closeModal("panelAdminModalOverlay"));
   $("panelAdminSaveBtn").addEventListener("click", async () => {
+    if (!dialogSaveIsDirty("panelAdmin")) return;
     const username = $("panelAdminUsername").value.trim();
     const password = $("panelAdminPassword").value;
     try {
@@ -1892,6 +2029,8 @@ function applyTunnelsConfigToForm(cfg) {
       intervalEl.value = h.interval_sec || 30;
     }
     captureSaveSnapshot("tunnels");
+  } else {
+    refreshSaveNeeded("tunnels");
   }
   for (const tid of ["tunnel1", "tunnel2"]) {
     const panel = document.querySelector(`.tunnel-panel[data-tunnel-id="${tid}"]`);
@@ -1985,6 +2124,7 @@ function looksLikeTunnelImportText(text) {
 
 function applyScannedTunnelText(text) {
   $("confText").value = text;
+  refreshDialogSave("import");
   setTunnelQrStatus("QR-код считан. Проверьте текст и нажмите «Сохранить в форме».");
   stopTunnelQrScan({ keepStatus: true });
 }
@@ -2143,6 +2283,7 @@ function initDualTunnels(state) {
       state.importTunnelId = tid;
       const draft = tunnelDraft(state, tid);
       $("confText").value = draft.confText || "";
+      captureDialogSave("import");
       openTunnelImportModal();
     });
   }
@@ -2155,6 +2296,7 @@ function initDualTunnels(state) {
     if (ev.key === "Escape") closeTunnelImportModal();
   });
   $("importModalSaveBtn").addEventListener("click", () => {
+    if (!dialogSaveIsDirty("import")) return;
     const tid = state.importTunnelId || "tunnel1";
     const draft = tunnelDraft(state, tid);
     draft.confText = $("confText").value;
@@ -2274,11 +2416,16 @@ function initDualTunnels(state) {
   }
 
   $("tunnelSettingsSaveBtn").addEventListener("click", async () => {
+    if (!saveFormCanApply("tunnels")) return;
+    const btn = $("tunnelSettingsSaveBtn");
     try {
+      btn.disabled = true;
       await saveTunnelSettings(state);
       await refreshTunnelsState(state);
     } catch (e) {
       toast(`Ошибка: ${e?.message || "unknown"}`, "error", 3000);
+    } finally {
+      refreshSaveNeeded("tunnels");
     }
   });
 
@@ -3216,7 +3363,7 @@ async function refreshDnsPanel() {
     const data = await fetchJson("/api/dns/config");
     if (!data || !data.config) return;
     const c = data.config;
-    const dirty = Boolean(window.__dnsPanelDirty);
+    const dirty = saveFormIsDirty("dns");
     if (!dirty) {
       $("dnsUpstreamTa").value = Array.isArray(c.upstream_servers) ? c.upstream_servers.join("\n") : "";
       $("dnsDnscryptTa").value = Array.isArray(c.dnscrypt_server_names) ? c.dnscrypt_server_names.join("\n") : "";
@@ -3327,6 +3474,11 @@ async function refreshDnsPanel() {
     $("dnsLastUpdated").textContent = ts
       ? `Списки доменов: ${fmtUnixLocal(ts)}`
       : "Списки доменов: не обновлялись";
+    if (!dirty) {
+      captureSaveSnapshot("dns");
+    } else {
+      refreshSaveNeeded("dns");
+    }
   } catch {
     setStatusById("dnsHealthOverallStatus", "dot--bad", "ошибка загрузки");
     setHealthRowStatus("dnsHealthDnsmasqStatus", "dot--unknown", "—");
@@ -3346,6 +3498,7 @@ function initDnsPanel() {
   $("dnsAmneziaWatchToggle").addEventListener("change", () => markDnsPanelDirty());
 
   $("dnsApplyBtn").addEventListener("click", async () => {
+    if (!saveFormCanApply("dns")) return;
     const btn = $("dnsApplyBtn");
     try {
       btn.disabled = true;
@@ -3369,9 +3522,26 @@ function initDnsPanel() {
     } catch (e) {
       toast(`Ошибка применения DNS: ${e?.message || "unknown"}`, "error", 3200);
     } finally {
-      btn.disabled = false;
+      refreshSaveNeeded("dns");
     }
   });
+  const dnsRefreshBtn = document.getElementById("dnsListsRefreshBtn");
+  if (dnsRefreshBtn) {
+    dnsRefreshBtn.addEventListener("click", async () => {
+      try {
+        dnsRefreshBtn.disabled = true;
+        await withBusyOverlay("Обновляем списки доменов…", async () => {
+          return await postJsonAwaitTask("/api/dns/lists/refresh", {});
+        });
+        await refreshDnsPanel();
+        toast("Списки доменов обновлены.", "ok", 2600);
+      } catch (e) {
+        toast(`Ошибка обновления списков: ${e?.message || "unknown"}`, "error", 3200);
+      } finally {
+        dnsRefreshBtn.disabled = false;
+      }
+    });
+  }
 }
 
 async function refreshNotificationsPanel() {
@@ -3397,6 +3567,7 @@ async function refreshNotificationsPanel() {
       $("notifyServerUrl").value = cfg.server_url || "";
       $("notifyTopic").value = cfg.topic || "";
       await renderNotifyQr(cfg.subscribe_deeplink || "");
+      refreshSaveNeeded("notify");
     }
 
     syncNotifySettingsLock();
@@ -3568,6 +3739,7 @@ function initCoverPanel() {
       await postJson("/api/cover/reset", {});
       coverFaviconPayload = null;
       delete window.__savedPanelForms.cover;
+      delete window.__panelFormLoaded.cover;
       await refreshCoverPanel();
       toast("Обложка сброшена к стандартной.", "ok", 2400);
     } catch (e) {
@@ -3578,6 +3750,7 @@ function initCoverPanel() {
   });
 
   $("coverSaveBtn").addEventListener("click", async () => {
+    if (!saveFormCanApply("cover")) return;
     const btn = $("coverSaveBtn");
     try {
       btn.disabled = true;
@@ -3594,7 +3767,7 @@ function initCoverPanel() {
     } catch (e) {
       toast(`Ошибка сохранения: ${e?.message || "unknown"}`, "error", 3200);
     } finally {
-      btn.disabled = false;
+      refreshSaveNeeded("cover");
     }
   });
 }
@@ -3613,6 +3786,7 @@ function initNotificationsPanel() {
   });
 
   $("notifySaveBtn").addEventListener("click", async () => {
+    if (!saveFormCanApply("notify")) return;
     const btn = $("notifySaveBtn");
     try {
       btn.disabled = true;
@@ -3630,7 +3804,7 @@ function initNotificationsPanel() {
     } catch (e) {
       toast(`Ошибка сохранения: ${e?.message || "unknown"}`, "error", 3200);
     } finally {
-      btn.disabled = false;
+      refreshSaveNeeded("notify");
     }
   });
 
@@ -3846,9 +4020,11 @@ function initMtprotoPanel(state) {
     $("mtpUserName").value = "";
     $("mtpUserSecret").value = "";
     setUserFormStatus("");
+    captureDialogSave("mtpUser");
     $("mtpUserModalOverlay").classList.remove("hidden");
   });
   $("mtpOpenConfigBtn").addEventListener("click", () => {
+    captureDialogSave("mtpConfig");
     $("mtpConfigModalOverlay").classList.remove("hidden");
   });
 
@@ -4013,6 +4189,7 @@ function initMtprotoPanel(state) {
   $("mtpConfigModalCancelBtn").addEventListener("click", () => $("mtpConfigModalOverlay").classList.add("hidden"));
 
   $("mtpUserSaveBtn").addEventListener("click", async () => {
+    if (!dialogSaveIsDirty("mtpUser")) return;
     const username = $("mtpUserName").value.trim();
     let secret = $("mtpUserSecret").value.trim();
     if (!username) {
@@ -4131,12 +4308,14 @@ function initMtprotoPanel(state) {
       $("mtpUserName").disabled = true;
       $("mtpUserSecret").value = card ? card.dataset.secret || "" : "";
       setUserFormStatus("");
+      captureDialogSave("mtpUser");
       $("mtpUserModalOverlay").classList.remove("hidden");
       return;
     }
   });
 
   $("mtpConfigSaveBtn").addEventListener("click", async () => {
+    if (!dialogSaveIsDirty("mtpConfig")) return;
     try {
       const res = await withBusyOverlay("Сохраняем config.toml MTProto…", async () => {
         const r = await postJson("/api/mtproto/config/save", { config_text: $("mtpConfigText").value });
@@ -4490,7 +4669,10 @@ function openIfacePortModal(serviceId, label, currentPort) {
   input.value = ifacePortEdit.current;
   if (result) result.textContent = "";
   if ($("ifacePortModalCancelBtn")) $("ifacePortModalCancelBtn").textContent = "Отмена";
-  if ($("ifacePortModalSaveBtn")) $("ifacePortModalSaveBtn").hidden = false;
+  if ($("ifacePortModalSaveBtn")) {
+    $("ifacePortModalSaveBtn").hidden = false;
+    captureDialogSave("ifacePort");
+  }
   overlay.classList.remove("hidden");
   overlay.setAttribute("aria-hidden", "false");
   input.focus();
@@ -4509,6 +4691,7 @@ function initIfacePortModal() {
   });
   $("ifacePortModalSaveBtn")?.addEventListener("click", async () => {
     if (!ifacePortEdit) return;
+    if (!dialogSaveIsDirty("ifacePort")) return;
     const input = $("ifacePortModalInput");
     const result = $("ifacePortModalResult");
     const next = Number(input && input.value);
@@ -4523,6 +4706,8 @@ function initIfacePortModal() {
     }
     const previous = portInput.value;
     portInput.value = String(next);
+    if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
+    refreshSaveNeeded("interfaces");
     if (result) result.textContent = "Сохраняю порт " + next + "…";
     const saved = await saveInterfaceConfig();
     if (!saved) {
@@ -4536,6 +4721,7 @@ function initIfacePortModal() {
     toast("Порт " + ifacePortEdit.label + " изменён на " + now + ".", "ok", 3200);
     if ($("ifacePortModalSaveBtn")) $("ifacePortModalSaveBtn").hidden = true;
     if ($("ifacePortModalCancelBtn")) $("ifacePortModalCancelBtn").textContent = "Закрыть";
+    captureDialogSave("ifacePort");
   });
 }
 
@@ -4758,6 +4944,7 @@ async function initNetworkForm(state) {
     commitSavedGeoFingerprint(state, state.geo);
     state.ifaceFwSyncDirty = false;
     captureSaveSnapshot("interfaces");
+    markPanelFormLoaded("routing");
     refreshSaveNeeded("routing");
     refreshInterfaceStatuses(saved && saved.runtime ? saved.runtime : null);
   } catch {
@@ -4899,8 +5086,10 @@ function renderAccessConfig(cfg) {
 async function refreshAccessPanel() {
   try {
     const data = await fetchJson("/api/access/config");
+    if (!data) return;
     renderAccessConfig(data || {});
     if (!saveFormIsDirty("access")) captureSaveSnapshot("access");
+    else refreshSaveNeeded("access");
   } catch (e) {
     setStatusById("accessSaveStatus", "dot--bad", "ошибка загрузки");
   }
@@ -4998,6 +5187,7 @@ function initAccessPanel() {
   const btn = document.getElementById("accessSaveBtn");
   if (!btn) return;
   btn.addEventListener("click", async () => {
+    if (!saveFormCanApply("access")) return;
     const body = {
       public_ip: (document.getElementById("accessPublicIp")?.value || "").trim(),
       domain: (document.getElementById("accessDomain")?.value || "").trim(),
@@ -5034,12 +5224,13 @@ function initAccessPanel() {
       toast(`Ошибка сохранения доступа: ${msg}`, "error", 3200);
       await refreshAccessPanel();
     } finally {
-      btn.disabled = false;
+      refreshSaveNeeded("access");
     }
   });
 }
 
 async function saveInterfaceConfig() {
+  if (!saveFormCanApply("interfaces")) return false;
   const btn = $("ifaceSaveBtn");
   const body = {
     egress_dev: $("egressDev").value,
@@ -5110,7 +5301,7 @@ async function saveInterfaceConfig() {
     toast(`Ошибка применения: ${e?.message || "unknown"}`, "error", 2600);
     return false;
   } finally {
-    if (btn) btn.disabled = false;
+    refreshSaveNeeded("interfaces");
   }
 }
 
@@ -5138,6 +5329,7 @@ function initNetplanEditor() {
       text.value = String(res.config_text || "");
       hint.textContent = `Файл: ${res.path || "—"}`;
       errHint.textContent = "";
+      captureDialogSave("netplan");
       overlay.classList.remove("hidden");
     } catch (e) {
       toast(`Ошибка чтения netplan: ${e?.message || "unknown"}`, "error", 2600);
@@ -5151,6 +5343,7 @@ function initNetplanEditor() {
   });
 
   $("netplanSaveBtn").addEventListener("click", async () => {
+    if (!dialogSaveIsDirty("netplan")) return;
     const btn = $("netplanSaveBtn");
     try {
       btn.disabled = true;
@@ -5167,7 +5360,7 @@ function initNetplanEditor() {
       errHint.textContent = msg;
       toast("Ошибка синтаксиса/применения netplan.", "error", 3200);
     } finally {
-      btn.disabled = false;
+      refreshDialogSave("netplan");
     }
   });
 }
@@ -5273,11 +5466,13 @@ function initRoutingPanel(state) {
   const closeGeoReadyModal = () => geoReadyModal.overlay.classList.add("hidden");
 
   async function ensureAmneziaDnsWatchEnabledNow() {
+    const data = await fetchJson("/api/dns/config");
+    const c = (data && data.config) || {};
     const payload = {
-      upstream_servers: $("dnsUpstreamTa").value,
-      dnscrypt_server_names: $("dnsDnscryptTa").value,
+      upstream_servers: Array.isArray(c.upstream_servers) ? c.upstream_servers.join("\n") : "",
+      dnscrypt_server_names: Array.isArray(c.dnscrypt_server_names) ? c.dnscrypt_server_names.join("\n") : "",
       amnezia_dns_watch_enabled: true,
-      dns_transport_lock_enabled: $("dnsTransportLockToggle").checked,
+      dns_transport_lock_enabled: dnsCfgBool(c.dns_transport_lock_enabled),
     };
     await postJsonAwaitTask("/api/dns/save", payload);
     clearDnsPanelDirty();
@@ -5377,10 +5572,14 @@ function initRoutingPanel(state) {
     const geoDirty =
       state.routeMode === "georouting" && geoSettingsFingerprint(state.geo) !== state.savedGeoFingerprint;
     const canSaveMode = state.routeMode === "egress" || state.tunnelUp;
-    geoApplyBtn.disabled = !canSaveMode || !(modeDirty || geoDirty);
+    geoApplyBtn.disabled = !state.routingFormLoaded || !canSaveMode || !(modeDirty || geoDirty);
     refreshReadyStatus("ip");
     refreshReadyStatus("domain");
     refreshSaveNeeded("routing");
+    const geoRefreshBtn = document.getElementById("geoListsRefreshBtn");
+    if (geoRefreshBtn && !geoRefreshBtn.dataset.busy) {
+      geoRefreshBtn.disabled = !state.routingFormLoaded;
+    }
   }
 
   function openGeoListModal(kind) {
@@ -5393,6 +5592,7 @@ function initRoutingPanel(state) {
     state.geo.editingList = kind;
     geoListModalTitle.textContent = titles[kind] || "Правка списка";
     geoListText.value = state.geo.lists[kind] || "";
+    captureDialogSave("geoList");
     geoListModalOverlay.classList.remove("hidden");
   }
 
@@ -5597,7 +5797,29 @@ function initRoutingPanel(state) {
     selectRouteMode(mode);
   });
 
-  geoApplyBtn.addEventListener("click", applyGeoRouting);
+  geoApplyBtn.addEventListener("click", () => {
+    if (geoApplyBtn.disabled) return;
+    applyGeoRouting();
+  });
+  const geoListsRefreshBtn = document.getElementById("geoListsRefreshBtn");
+  if (geoListsRefreshBtn) {
+    geoListsRefreshBtn.addEventListener("click", async () => {
+      try {
+        geoListsRefreshBtn.dataset.busy = "1";
+        geoListsRefreshBtn.disabled = true;
+        await withBusyOverlay("Обновляем списки маршрутизации…", async () => {
+          return await postJsonAwaitTask("/api/geo/lists/refresh", {});
+        });
+        await pollGeoReadyLinkStatuses();
+        toast("Списки маршрутизации обновлены.", "ok", 2600);
+      } catch (e) {
+        toast(`Ошибка обновления списков: ${e?.message || "unknown"}`, "error", 3200);
+      } finally {
+        delete geoListsRefreshBtn.dataset.busy;
+        refreshGeoUi();
+      }
+    });
+  }
 
   geoTarget.addEventListener("change", () => {
     state.geo.target = geoTarget.value || "tunnel";
@@ -5636,6 +5858,7 @@ function initRoutingPanel(state) {
     if (ev.target && ev.target.id === "geoListModalOverlay") closeGeoListModal();
   });
   $("geoListSaveBtn").addEventListener("click", () => {
+    if (!dialogSaveIsDirty("geoList")) return;
     const key = state.geo.editingList;
     if (!key) return;
     state.geo.lists[key] = geoListText.value || "";
@@ -5758,6 +5981,18 @@ async function logout() {
 }
 
 async function main() {
+  if (window.__AWG_AUTH_ENABLED__) {
+    try {
+      const me = await fetch(`${basePath()}api/auth/me`, { credentials: "include", cache: "no-store" });
+      if (!me.ok) {
+        window.location.replace(basePath());
+        return;
+      }
+    } catch {
+      window.location.replace(basePath());
+      return;
+    }
+  }
   const state = {
     confText: "",
     importMode: "",
@@ -5770,6 +6005,7 @@ async function main() {
     ifaceFwSyncDirty: false,
     routeMode: "egress",
     persistedRouteMode: "egress",
+    routingFormLoaded: false,
     savedGeoFingerprint: "",
     geo: {
       target: "tunnel",
@@ -5829,6 +6065,7 @@ async function main() {
   initAccessPanel();
   initNetplanEditor();
   initSaveWatchers();
+  initDialogSaveWatchers();
   setInterfaceConfigGateLocked(true);
 
   await initNetworkForm(state);
@@ -5845,13 +6082,7 @@ async function main() {
   await refreshNotificationsPanel();
   await refreshCoverPanel();
   await refreshPanelAdmins();
-  captureSaveSnapshot("interfaces");
-  captureSaveSnapshot("access");
-  captureSaveSnapshot("tunnels");
-  captureSaveSnapshot("dns");
-  captureSaveSnapshot("notify");
-  captureSaveSnapshot("cover");
-  refreshSaveNeeded("routing");
+  refreshAllSaveNeeded();
   await resumeMtprotoInstallIfNeeded(state);
   setInterval(() => refreshTunnelsState(state), 5000);
   setInterval(() => refreshSystemMetrics(state), 2000);
