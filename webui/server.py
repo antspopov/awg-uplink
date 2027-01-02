@@ -7876,6 +7876,10 @@ def self_test() -> None:
             assert "Сохраняем прежние переключатели" in server_src or "прежние переключатели" in server_src
             assert "ifaceFwCustomAdd" in app_src
             assert "ifaceFwCustomModalAddBtn" in app_src
+            add_src = app_src.split("function addIfaceCustomService", 1)[1].split("function updateIfaceFwReservedUI", 1)[0]
+            assert "saveInterfaceConfig" not in add_src
+            assert "refreshSaveNeeded(\"interfaces\")" in add_src
+            assert "closeIfaceCustomModal()" in add_src
             assert "edit.disabled = true" in app_src
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")

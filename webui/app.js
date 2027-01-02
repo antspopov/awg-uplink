@@ -4269,6 +4269,7 @@ function renderIfaceFirewallServices(fw, cfg) {
         const fw = collectIfaceFirewallDraft();
         renderIfaceFirewallServices({ service_rows: fw.rows.filter((item) => item.id !== row.id) }, currentIfaceCfgFromForm());
         if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
+        refreshSaveNeeded("interfaces");
       });
     } else {
       remove.disabled = true;
@@ -4553,7 +4554,7 @@ function initIfaceCustomModal() {
   });
 }
 
-async function addIfaceCustomService() {
+function addIfaceCustomService() {
   const name = ($("ifaceFwCustomName") && $("ifaceFwCustomName").value) || "";
   const port = Number(($("ifaceFwCustomPort") && $("ifaceFwCustomPort").value) || 0);
   const proto = String(($("ifaceFwCustomProto") && $("ifaceFwCustomProto").value) || "tcp").toLowerCase();
@@ -4596,18 +4597,10 @@ async function addIfaceCustomService() {
     status: "",
   });
   renderIfaceFirewallServices({ service_rows: draft.rows }, currentIfaceCfgFromForm());
-  setIfaceCustomModalResult("Сохраняю службу…");
-  const addBtn = $("ifaceFwCustomModalAddBtn");
-  if (addBtn) addBtn.disabled = true;
-  const saved = await saveInterfaceConfig();
-  if (addBtn) addBtn.disabled = false;
-  if (!saved) {
-    renderIfaceFirewallServices({ service_rows: draft.rows.filter((item) => item.id !== id) }, currentIfaceCfgFromForm());
-    setIfaceCustomModalResult("Служба не добавлена. Исправьте значение или нажмите «Отмена».");
-    return;
-  }
+  if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
+  refreshSaveNeeded("interfaces");
   closeIfaceCustomModal();
-  toast("Служба " + ifaceFwCustomLabel(name, port, proto) + " добавлена.", "ok", 3200);
+  toast("Служба " + ifaceFwCustomLabel(name, port, proto) + " добавлена в форму. Сохраните изменения.", "ok", 3200);
 }
 
 function updateIfaceFwReservedUI(fw, cfg) {
