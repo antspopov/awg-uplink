@@ -144,7 +144,8 @@ function saveFormIsDirty(key) {
   if (key === "routing") {
     const state = window.__awgState;
     if (!state) return false;
-    if (state.routeMode === "georouting" && state.persistedRouteMode !== "georouting") return true;
+    if ((state.routeMode || "") !== (state.persistedRouteMode || "")) return true;
+    if (state.routeMode !== "georouting") return false;
     return geoSettingsFingerprint(state.geo) !== state.savedGeoFingerprint;
   }
   const saved = window.__savedPanelForms[key];
@@ -3398,20 +3399,37 @@ async function refreshNotificationsPanel() {
       await renderNotifyQr(cfg.subscribe_deeplink || "");
     }
 
+    syncNotifySettingsLock();
     const svcOk = Boolean(cfg.ntfy_service_active);
     const hasTopic = Boolean(cfg.topic);
+    const enabledNow = Boolean($("notifyEnabledToggle") && $("notifyEnabledToggle").checked);
     if (!hasTopic) {
       setStatusById("notifyServiceStatus", "dot--warn", "не настроено (запустите bootstrap)");
     } else if (!svcOk) {
       setStatusById("notifyServiceStatus", "dot--bad", "сервис ntfy не активен");
-    } else if (!cfg.enabled) {
-      setStatusById("notifyServiceStatus", "dot--muted", "отключено");
+    } else if (!enabledNow) {
+      setStatusById("notifyServiceStatus", "dot--warn", "уведомления выключены");
     } else {
       setStatusById("notifyServiceStatus", "dot--ok", "готово к отправке");
     }
   } catch (e) {
     setStatusById("notifyServiceStatus", "dot--bad", "ошибка загрузки");
   }
+}
+
+function syncNotifySettingsLock() {
+  const enabled = Boolean($("notifyEnabledToggle") && $("notifyEnabledToggle").checked);
+  const notice = $("notifyOffNotice");
+  if (notice) notice.hidden = enabled;
+  const card = document.querySelector("#screen-notify .notify-card");
+  if (card) card.classList.toggle("notify-card--off", !enabled);
+  for (const id of ["notifyAlertTunnels", "notifyAlertListErrors", "notifyAlertServiceErrors"]) {
+    const el = $(id);
+    if (el) el.disabled = !enabled;
+  }
+  const alerts = document.querySelector("#screen-notify .notify-alerts-grid");
+  if (alerts) alerts.classList.toggle("is-locked", !enabled);
+  if ($("notifyTestBtn") && !$("notifyTestBtn").dataset.busy) $("notifyTestBtn").disabled = !enabled;
 }
 
 function copyNotifyField(inputId, label) {
@@ -3584,6 +3602,15 @@ function initCoverPanel() {
 function initNotificationsPanel() {
   $("notifyCopyServerBtn").addEventListener("click", () => copyNotifyField("notifyServerUrl", "URL сервера"));
   $("notifyCopyTopicBtn").addEventListener("click", () => copyNotifyField("notifyTopic", "Topic"));
+  $("notifyEnabledToggle")?.addEventListener("change", () => {
+    syncNotifySettingsLock();
+    const status = $("notifyServiceStatus");
+    const text = status && status.querySelector(".status-text");
+    if (text && (text.textContent === "уведомления выключены" || text.textContent === "готово к отправке" || text.textContent === "отключено")) {
+      if ($("notifyEnabledToggle").checked) setStatusById("notifyServiceStatus", "dot--ok", "готово к отправке");
+      else setStatusById("notifyServiceStatus", "dot--warn", "уведомления выключены");
+    }
+  });
 
   $("notifySaveBtn").addEventListener("click", async () => {
     const btn = $("notifySaveBtn");
@@ -3610,7 +3637,12 @@ function initNotificationsPanel() {
   $("notifyTestBtn").addEventListener("click", async () => {
     const btn = $("notifyTestBtn");
     try {
+      btn.dataset.busy = "1";
       btn.disabled = true;
+      if (!$("notifyEnabledToggle") || !$("notifyEnabledToggle").checked) {
+        toast("Уведомления выключены.", "warn", 2600);
+        return;
+      }
       const res = await postJson("/api/notifications/test", {});
       if (res && res.ok) {
         toast("Тестовое уведомление отправлено.", "ok", 2600);
@@ -3620,7 +3652,8 @@ function initNotificationsPanel() {
     } catch (e) {
       toast(`Ошибка: ${e?.message || "unknown"}`, "error", 3200);
     } finally {
-      btn.disabled = false;
+      delete btn.dataset.busy;
+      syncNotifySettingsLock();
     }
   });
 }
@@ -4528,12 +4561,38 @@ function closeIfaceCustomModal() {
   setIfaceCustomModalResult("");
 }
 
+function syncIfaceCustomModalSides() {
+  const split = ifaceFirewallSplitNow(currentIfaceCfgFromForm());
+  const ingressRow = $("ifaceFwCustomIngressRow");
+  const egressRow = $("ifaceFwCustomEgressRow");
+  const sharedRow = $("ifaceFwCustomSharedRow");
+  if (ingressRow) ingressRow.classList.toggle("hidden", !split);
+  if (egressRow) egressRow.classList.toggle("hidden", !split);
+  if (sharedRow) sharedRow.classList.toggle("hidden", split);
+}
+
+function ifaceCustomModalSides() {
+  const split = ifaceFirewallSplitNow(currentIfaceCfgFromForm());
+  if (!split) {
+    const on = Boolean($("ifaceFwCustomShared") && $("ifaceFwCustomShared").checked);
+    return { ingress: on, egress: on };
+  }
+  return {
+    ingress: Boolean($("ifaceFwCustomIngress") && $("ifaceFwCustomIngress").checked),
+    egress: Boolean($("ifaceFwCustomEgress") && $("ifaceFwCustomEgress").checked),
+  };
+}
+
 function openIfaceCustomModal() {
   const overlay = $("ifaceFwCustomModalOverlay");
   if (!overlay) return;
   if ($("ifaceFwCustomName")) $("ifaceFwCustomName").value = "";
   if ($("ifaceFwCustomPort")) $("ifaceFwCustomPort").value = "";
   if ($("ifaceFwCustomProto")) $("ifaceFwCustomProto").value = "tcp";
+  if ($("ifaceFwCustomIngress")) $("ifaceFwCustomIngress").checked = false;
+  if ($("ifaceFwCustomEgress")) $("ifaceFwCustomEgress").checked = false;
+  if ($("ifaceFwCustomShared")) $("ifaceFwCustomShared").checked = false;
+  syncIfaceCustomModalSides();
   setIfaceCustomModalResult("");
   overlay.classList.remove("hidden");
   overlay.setAttribute("aria-hidden", "false");
@@ -4579,6 +4638,7 @@ function addIfaceCustomService() {
     return;
   }
   const id = `custom-${proto}-${port}`;
+  const sides = ifaceCustomModalSides();
   draft.rows.push({
     id,
     label: ifaceFwCustomLabel(name, port, proto),
@@ -4586,14 +4646,14 @@ function addIfaceCustomService() {
     port,
     proto,
     custom: true,
-    ingress: false,
-    egress: false,
+    ingress: sides.ingress,
+    egress: sides.egress,
     ingress_locked: false,
     egress_locked: false,
     port_editable: false,
     running: false,
-    open_ingress: false,
-    open_egress: false,
+    open_ingress: sides.ingress,
+    open_egress: sides.egress,
     status: "",
   });
   renderIfaceFirewallServices({ service_rows: draft.rows }, currentIfaceCfgFromForm());
@@ -4988,7 +5048,10 @@ async function saveInterfaceConfig() {
     ingress_dev: $("ingressDev").value,
     ingress_ip: $("ingressIp").value,
     ingress_gw: $("ingressGw").value.trim(),
-    route_mode: window.__awgState && window.__awgState.routeMode ? window.__awgState.routeMode : "egress",
+    route_mode:
+      window.__awgState && (window.__awgState.persistedRouteMode || window.__awgState.routeMode)
+        ? window.__awgState.persistedRouteMode || window.__awgState.routeMode
+        : "egress",
     geo: window.__awgState && window.__awgState.geo ? window.__awgState.geo : {},
     firewall: ifaceFirewallSaveBody(),
   };
@@ -5310,7 +5373,11 @@ function initRoutingPanel(state) {
     geoLists.domainExclude.disabled = !(geoPanelEnabled && state.geo.domainMode);
     geoReady.ipAdd.disabled = !(geoPanelEnabled && state.geo.ipMode);
     geoReady.domainAdd.disabled = !(geoPanelEnabled && state.geo.domainMode);
-    geoApplyBtn.disabled = !geoPanelEnabled;
+    const modeDirty = (state.routeMode || "") !== (state.persistedRouteMode || "");
+    const geoDirty =
+      state.routeMode === "georouting" && geoSettingsFingerprint(state.geo) !== state.savedGeoFingerprint;
+    const canSaveMode = state.routeMode === "egress" || state.tunnelUp;
+    geoApplyBtn.disabled = !canSaveMode || !(modeDirty || geoDirty);
     refreshReadyStatus("ip");
     refreshReadyStatus("domain");
     refreshSaveNeeded("routing");
@@ -5381,31 +5448,39 @@ function initRoutingPanel(state) {
     geoListModalOverlay.classList.add("hidden");
   }
 
-  const applyMode = async (mode, options = {}) => {
+  const selectRouteMode = (mode) => {
     if (!state.tunnelUp && mode !== "egress") {
       setRoutingNoTunnelStatus();
       toast("Туннель недоступен — доступен только режим Egress.", "warn", 3200);
       return;
     }
-    if (mode === "georouting") {
-      state.routeMode = mode;
-      for (const btn of root.querySelectorAll(".routing-mode-btn")) {
-        const active = btn.getAttribute("data-route-mode") === mode;
-        btn.classList.toggle("is-active", active);
-      }
-      if (!state.tunnelUp) {
-        syncRoutingModeStatusWhenTunnelDown(state);
-      } else if (state.persistedRouteMode === "georouting") {
-        setStatusById("routingModeStatus", "dot--ok", "georouting: применено");
-      } else {
-        setStatusById("routingModeStatus", "dot--warn", "georouting: пока не применено");
-      }
-      refreshGeoUi();
+    state.routeMode = mode;
+    for (const btn of root.querySelectorAll(".routing-mode-btn")) {
+      const active = btn.getAttribute("data-route-mode") === mode;
+      btn.classList.toggle("is-active", active);
+    }
+    if (!state.tunnelUp) {
+      syncRoutingModeStatusWhenTunnelDown(state);
+    } else if (state.persistedRouteMode === mode) {
+      setRouteModeStatus(mode, true);
+    } else {
+      setRouteModeStatus(mode, false);
+    }
+    refreshGeoUi();
+    refreshSaveNeeded("routing");
+  };
+
+  const applySelectedRouteMode = async () => {
+    const mode = state.routeMode || "egress";
+    if (!state.tunnelUp && mode !== "egress") {
+      setRoutingNoTunnelStatus();
+      toast("Туннель недоступен — доступен только режим Egress.", "warn", 3200);
       return;
     }
-    setRouteModeStatus(mode, false);
+    const btn = geoApplyBtn;
     try {
-      const res = await withBusyOverlay("Применяем режим маршрутизации…", async () => {
+      btn.disabled = true;
+      const res = await withBusyOverlay("Сохраняем маршрутизацию…", async () => {
         return await postJsonAwaitTask("/api/net/routing/mode", { route_mode: mode });
       });
       state.routeMode = (res && res.config && res.config.route_mode) || mode;
@@ -5413,25 +5488,32 @@ function initRoutingPanel(state) {
       if (res && res.config && res.config.geo) {
         commitSavedGeoFingerprint(state, res.config.geo);
       }
-      for (const btn of root.querySelectorAll(".routing-mode-btn")) {
-        const active = btn.getAttribute("data-route-mode") === state.routeMode;
-        btn.classList.toggle("is-active", active);
+      for (const b of root.querySelectorAll(".routing-mode-btn")) {
+        const active = b.getAttribute("data-route-mode") === state.routeMode;
+        b.classList.toggle("is-active", active);
       }
       setRouteModeStatus(state.routeMode, true);
-      if (!options.silent) toast(state.routeMode === "tunnel" ? "Режим туннеля применен." : "Режим egress применен.", "ok");
+      toast(state.routeMode === "tunnel" ? "Режим туннеля сохранён." : "Режим egress сохранён.", "ok");
       refreshGeoUi();
+      refreshSaveNeeded("routing");
       await refreshDnsPanel();
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
       await refreshMtprotoState(state);
       await refreshTunnelsState(state);
     } catch (e) {
       setRouteModeStatus(mode, false);
-      if (!options.silent) toast(`Ошибка применения режима: ${e?.message || "unknown"}`, "error", 2800);
+      toast(`Ошибка сохранения режима: ${e?.message || "unknown"}`, "error", 2800);
+      refreshGeoUi();
+    } finally {
+      refreshGeoUi();
     }
   };
 
   async function applyGeoRouting() {
-    if (state.routeMode !== "georouting") return;
+    if (state.routeMode !== "georouting") {
+      await applySelectedRouteMode();
+      return;
+    }
     const btn = geoApplyBtn;
     try {
       btn.disabled = true;
@@ -5501,7 +5583,7 @@ function initRoutingPanel(state) {
       toast(`Ошибка применения georouting: ${e?.message || "unknown"}`, "error", 3200);
       refreshGeoUi();
     } finally {
-      btn.disabled = state.routeMode !== "georouting";
+      refreshGeoUi();
     }
   }
 
@@ -5512,7 +5594,7 @@ function initRoutingPanel(state) {
     if (!(btn instanceof HTMLElement)) return;
     const mode = btn.getAttribute("data-route-mode") || "egress";
     if (!state.tunnelUp && mode !== "egress") return;
-    applyMode(mode);
+    selectRouteMode(mode);
   });
 
   geoApplyBtn.addEventListener("click", applyGeoRouting);

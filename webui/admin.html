@@ -7,7 +7,7 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270102-7" />
+    <link rel="stylesheet" href="./styles.css?v=20270102-8" />
     <link rel="stylesheet" href="./admin-shell.css?v=20270102-7" />
   </head>
   <body>
@@ -868,6 +868,7 @@
                   <span class="toggle-switch-slider" aria-hidden="true"></span>
                 </label>
               </div>
+              <p class="notify-off-notice" id="notifyOffNotice" hidden role="status">Уведомления выключены. Настройки уведомлений недоступны, пока отправка снова не будет включена.</p>
             </div>
 
             <div class="notify-subscribe-block">
@@ -1267,6 +1268,30 @@
               <option value="udp">UDP</option>
             </select>
           </div>
+          <div class="field iface-fw-custom-sides" id="ifaceFwCustomSides">
+            <label>Интерфейсы</label>
+            <div class="iface-fw-custom-side" id="ifaceFwCustomIngressRow">
+              <span id="ifaceFwCustomIngressLabel">Ingress</span>
+              <label class="toggle-switch" title="Ingress">
+                <input type="checkbox" id="ifaceFwCustomIngress" role="switch" />
+                <span class="toggle-switch-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="iface-fw-custom-side" id="ifaceFwCustomEgressRow">
+              <span>Egress</span>
+              <label class="toggle-switch" title="Egress">
+                <input type="checkbox" id="ifaceFwCustomEgress" role="switch" />
+                <span class="toggle-switch-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+            <div class="iface-fw-custom-side hidden" id="ifaceFwCustomSharedRow">
+              <span>Открыта</span>
+              <label class="toggle-switch" title="Открыта">
+                <input type="checkbox" id="ifaceFwCustomShared" role="switch" />
+                <span class="toggle-switch-slider" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
           <div class="help" id="ifaceFwCustomModalResult" role="status"></div>
         </div>
         <div class="modal-actions">
@@ -1661,7 +1686,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270102-8"></script>
+    <script src="./app.js?v=20270102-9"></script>
   </body>
 </html>
 

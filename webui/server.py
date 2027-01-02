@@ -7880,6 +7880,11 @@ def self_test() -> None:
             assert "saveInterfaceConfig" not in add_src
             assert "refreshSaveNeeded(\"interfaces\")" in add_src
             assert "closeIfaceCustomModal()" in add_src
+            assert "ifaceCustomModalSides" in add_src
+            assert "selectRouteMode" in app_src
+            assert "applySelectedRouteMode" in app_src
+            assert "/api/net/routing/mode" in app_src
+            assert "syncNotifySettingsLock" in app_src
             assert "edit.disabled = true" in app_src
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
@@ -7888,8 +7893,11 @@ def self_test() -> None:
             assert "#mtpUsersBody .mtp-user-actions" in css_src
             assert "flex-wrap: nowrap !important;" in css_src
             assert "ifaceFwCustomModalOverlay" in admin_src
+            assert "ifaceFwCustomIngress" in admin_src
+            assert "ifaceFwCustomEgress" in admin_src
+            assert "notifyOffNotice" in admin_src
             assert "Интерфейсы и файрвол" in admin_src
-            assert ">Интерфейсы<" not in admin_src
+            assert 'data-screen="interfaces">Интерфейсы и файрвол<' in admin_src
             assert 'input.setAttribute("role", "switch")' in app_src
             assert "showIfaceReopenNotice(res);" in app_src
             fw_src = (Path(__file__).resolve().parent.parent / "lib" / "awg-uplink-firewall-apply.py").read_text(

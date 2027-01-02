@@ -1118,6 +1118,43 @@ body::before {
   margin-bottom: 12px;
 }
 
+.notify-off-notice {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e2c48a;
+  border-radius: 10px;
+  background: #fff6e4;
+  color: #7a5310;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.notify-off-notice[hidden] {
+  display: none;
+}
+
+.notify-card--off .notify-alerts-grid,
+.notify-alerts-grid.is-locked {
+  opacity: 0.55;
+}
+
+.iface-fw-custom-sides {
+  display: grid;
+  gap: 8px;
+}
+
+.iface-fw-custom-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.iface-fw-custom-side.hidden,
+.iface-fw-custom-sides .hidden {
+  display: none;
+}
+
 .notify-subscribe-block {
   display: grid;
   gap: 10px;
