@@ -7858,7 +7858,10 @@ def self_test() -> None:
             assert "waitForMtprotoInstallStatus" in app_src
             assert "followMtprotoPanelIfNeeded" in app_src
             assert "resumeMtprotoInstallIfNeeded" in app_src
-            assert "btn--save" in (Path(__file__).resolve().parent / "admin-shell.css").read_text(encoding="utf-8")
+            shell_src = (Path(__file__).resolve().parent / "admin-shell.css").read_text(encoding="utf-8")
+            assert "#3dcc84" not in shell_src
+            assert "#1f9f62" not in shell_src
+            assert ".btn--primary[disabled]" in shell_src
             assert "mtproto-install-status.json" in server_src
             assert "panel_reconnect=old_port != new_port" in server_src
             assert "ifaceFwStatusItem" in app_src
