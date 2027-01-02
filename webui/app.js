@@ -5861,5 +5861,45 @@ async function main() {
   setInterval(() => refreshDnsPanel(), 12000);
 }
 
-window.addEventListener("DOMContentLoaded", main);
+const PANEL_THEMES = {
+  sage: { color: "#23292f" },
+  slate: { color: "#23292f" },
+  copper: { color: "#262320" },
+  pine: { color: "#1c2420" },
+};
+
+function currentPanelTheme() {
+  const theme = document.documentElement.getAttribute("data-theme") || "sage";
+  return PANEL_THEMES[theme] ? theme : "sage";
+}
+
+function applyPanelTheme(theme, persist) {
+  const next = PANEL_THEMES[theme] ? theme : "sage";
+  document.documentElement.setAttribute("data-theme", next);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", PANEL_THEMES[next].color);
+  const select = document.getElementById("footerTheme");
+  if (select && select.value !== next) select.value = next;
+  if (persist) {
+    try {
+      localStorage.setItem("awgPanelTheme", next);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function initPanelTheme() {
+  const select = document.getElementById("footerTheme");
+  applyPanelTheme(currentPanelTheme(), false);
+  if (!select) return;
+  select.addEventListener("change", () => {
+    applyPanelTheme(select.value, true);
+  });
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  initPanelTheme();
+  main();
+});
 

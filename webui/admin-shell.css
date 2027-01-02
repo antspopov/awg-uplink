@@ -1,6 +1,7 @@
 /* Cool graphite and sage management shell. Layout, auth, and controls stay the same. */
 
-:root {
+:root,
+html[data-theme="sage"] {
   --bg: #e4e9ed;
   --panel: #f4f7f8;
   --panel2: #e7edf0;
@@ -23,6 +24,103 @@
   --sage-soft: #d7e6de;
   --radius: 16px;
   --radius2: 22px;
+  --shell-top: #2a3138;
+  --shell-top-2: #23292f;
+  --shell-mid: #313940;
+  --shell-nav: #242b31;
+  --shell-nav-2: #1c2227;
+  --btn-hi: #6f9b84;
+  --btn-lo: #4d7764;
+  --btn-hover-hi: #7aa58f;
+  --btn-hover-lo: #5d8a74;
+  --btn-disabled: #8aada0;
+  --nav-active: #d5eadf;
+  --accent-rgb: 93, 138, 116;
+  --accent-deep-rgb: 77, 119, 100;
+}
+
+html[data-theme="slate"] {
+  --bg: #e6eaee;
+  --panel: #f4f7f9;
+  --panel2: #e7edf2;
+  --border: #c5d0d8;
+  --accent: #4d6d86;
+  --accent2: #3c5568;
+  --ink: #23292f;
+  --ink-2: #2c333a;
+  --line: #c9d3d9;
+  --sage: #4d6d86;
+  --sage-deep: #3c5568;
+  --sage-soft: #d7e3ec;
+  --shell-top: #2a3138;
+  --shell-top-2: #23292f;
+  --shell-mid: #313940;
+  --shell-nav: #242b31;
+  --shell-nav-2: #1c2227;
+  --btn-hi: #6d8eaa;
+  --btn-lo: #4d6d86;
+  --btn-hover-hi: #7d9bb4;
+  --btn-hover-lo: #5b7c96;
+  --btn-disabled: #9aafc0;
+  --nav-active: #d5e4ef;
+  --accent-rgb: 77, 109, 134;
+  --accent-deep-rgb: 77, 109, 134;
+}
+
+html[data-theme="copper"] {
+  --bg: #eeeae6;
+  --panel: #f7f4f1;
+  --panel2: #efeae4;
+  --border: #d5cdc4;
+  --accent: #8a5a3b;
+  --accent2: #6e452c;
+  --ink: #2a2c2e;
+  --ink-2: #34383b;
+  --line: #d8d0c8;
+  --sage: #8a5a3b;
+  --sage-deep: #6e452c;
+  --sage-soft: #f0e2d6;
+  --shell-top: #322e2b;
+  --shell-top-2: #262320;
+  --shell-mid: #3a3531;
+  --shell-nav: #2c2825;
+  --shell-nav-2: #211e1c;
+  --btn-hi: #b07a52;
+  --btn-lo: #8a5a3b;
+  --btn-hover-hi: #c08a62;
+  --btn-hover-lo: #9a6846;
+  --btn-disabled: #c4b0a2;
+  --nav-active: #f0e0d2;
+  --accent-rgb: 138, 90, 59;
+  --accent-deep-rgb: 138, 90, 59;
+}
+
+html[data-theme="pine"] {
+  --bg: #e6ebe8;
+  --panel: #f3f6f4;
+  --panel2: #e6ece8;
+  --border: #c5d0ca;
+  --accent: #3f6b58;
+  --accent2: #2f5344;
+  --ink: #1e2622;
+  --ink-2: #28322d;
+  --line: #c9d3ce;
+  --sage: #3f6b58;
+  --sage-deep: #2f5344;
+  --sage-soft: #d5e6dc;
+  --shell-top: #24302b;
+  --shell-top-2: #1c2420;
+  --shell-mid: #2c3832;
+  --shell-nav: #222c27;
+  --shell-nav-2: #18201c;
+  --btn-hi: #5c8f72;
+  --btn-lo: #3f6b58;
+  --btn-hover-hi: #6b9d80;
+  --btn-hover-lo: #4c7a64;
+  --btn-disabled: #9bb5a8;
+  --nav-active: #d5eadf;
+  --accent-rgb: 63, 107, 88;
+  --accent-deep-rgb: 63, 107, 88;
 }
 
 html,
@@ -33,15 +131,15 @@ body {
 
 body::before {
   background:
-    radial-gradient(920px 520px at 8% -12%, rgba(93, 138, 116, 0.16), transparent 58%),
-    radial-gradient(700px 420px at 100% 0%, rgba(47, 92, 74, 0.08), transparent 52%),
+    radial-gradient(920px 520px at 8% -12%, rgba(var(--accent-rgb), 0.16), transparent 58%),
+    radial-gradient(700px 420px at 100% 0%, rgba(var(--accent-rgb), 0.08), transparent 52%),
     var(--bg);
 }
 
 .login-page {
   background:
-    radial-gradient(720px 420px at 50% -10%, rgba(93, 138, 116, 0.18), transparent 60%),
-    linear-gradient(180deg, #2a3138 0%, #313940 42%, var(--bg) 42%);
+    radial-gradient(720px 420px at 50% -10%, rgba(var(--accent-rgb), 0.18), transparent 60%),
+    linear-gradient(180deg, var(--shell-top) 0%, var(--shell-mid) 42%, var(--bg) 42%);
 }
 
 .login-card {
@@ -66,7 +164,7 @@ body::before {
 }
 
 .topbar {
-  background: linear-gradient(180deg, #2a3138, #23292f);
+  background: linear-gradient(180deg, var(--shell-top), var(--shell-top-2));
   border-bottom: 1px solid rgba(236, 242, 244, 0.08);
   box-shadow: 0 10px 28px rgba(22, 30, 36, 0.18);
   padding: 12px 20px;
@@ -97,8 +195,8 @@ body::before {
   height: 46px;
   border-radius: 14px;
   color: #f4f7f6;
-  background: linear-gradient(145deg, #6f9b84, #3f6a58);
-  box-shadow: 0 10px 22px rgba(93, 138, 116, 0.32);
+  background: linear-gradient(145deg, var(--btn-hi), var(--accent2));
+  box-shadow: 0 10px 22px rgba(var(--accent-rgb), 0.32);
 }
 
 .logo__divider {
@@ -130,7 +228,7 @@ body::before {
 }
 
 .topbar-notice--update {
-  background: rgba(93, 138, 116, 0.18);
+  background: rgba(var(--accent-rgb), 0.18);
   border-color: rgba(232, 176, 132, 0.4);
 }
 
@@ -225,7 +323,7 @@ input[type="number"]:focus,
 select:focus,
 textarea:focus {
   border-color: var(--sage);
-  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.16);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
 }
 
 select {
@@ -261,7 +359,7 @@ select:disabled option {
   padding: 18px 12px 24px;
   min-height: calc(100vh - 78px);
   border-right: 1px solid rgba(236, 242, 244, 0.06);
-  background: linear-gradient(180deg, #242b31, #1c2227);
+  background: linear-gradient(180deg, var(--shell-nav), var(--shell-nav-2));
 }
 
 .admin-nav__btn {
@@ -285,10 +383,10 @@ select:disabled option {
 }
 
 .admin-nav__btn.is-active {
-  background: linear-gradient(135deg, rgba(93, 138, 116, 0.28), rgba(93, 138, 116, 0.12));
-  color: #d5eadf;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.28), rgba(var(--accent-rgb), 0.12));
+  color: var(--nav-active);
   font-weight: 650;
-  box-shadow: inset 3px 0 0 #6f9b84;
+  box-shadow: inset 3px 0 0 var(--btn-hi);
 }
 
 .admin-nav__btn:disabled {
@@ -423,7 +521,7 @@ select:disabled option {
 }
 
 .metric-bar-fill {
-  background: linear-gradient(90deg, #6f9b84, #3f6a58);
+  background: linear-gradient(90deg, var(--btn-hi), var(--accent2));
 }
 
 .metric-corner {
@@ -587,16 +685,16 @@ select:disabled option {
 
 .btn--primary,
 .routing-mode-btn.is-active {
-  background: linear-gradient(180deg, #6f9b84, #4d7764);
+  background: linear-gradient(180deg, var(--btn-hi), var(--btn-lo));
   color: #f4f7f6;
-  border-color: #4d7764;
-  box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22);
+  border-color: var(--btn-lo);
+  box-shadow: 0 8px 18px rgba(var(--accent-deep-rgb), 0.22);
 }
 
 .btn--primary:hover:not([disabled]),
 .routing-mode-btn.is-active:hover:not([disabled]) {
-  background: linear-gradient(180deg, #7aa58f, #5d8a74);
-  border-color: #5d8a74;
+  background: linear-gradient(180deg, var(--btn-hover-hi), var(--btn-hover-lo));
+  border-color: var(--btn-hover-lo);
   color: #f4f7f6;
 }
 
@@ -621,11 +719,11 @@ select:disabled option {
 }
 
 .modal-actions .btn[data-default-action] {
-  box-shadow: 0 0 0 2px rgba(77, 119, 100, 0.28);
+  box-shadow: 0 0 0 2px rgba(var(--accent-deep-rgb), 0.28);
 }
 
 .modal-actions .btn--primary[data-default-action] {
-  box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22), 0 0 0 2px rgba(77, 119, 100, 0.35);
+  box-shadow: 0 8px 18px rgba(var(--accent-deep-rgb), 0.22), 0 0 0 2px rgba(var(--accent-deep-rgb), 0.35);
 }
 
 .btn--ghost {
@@ -724,8 +822,8 @@ select:disabled option {
 }
 
 .tunnel-panel.is-active {
-  border-color: rgba(93, 138, 116, 0.55);
-  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.1), var(--shadow);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.1), var(--shadow);
 }
 
 .tunnel-ifname,
@@ -734,7 +832,7 @@ select:disabled option {
 }
 
 .tunnel-proto-badge {
-  border-color: rgba(93, 138, 116, 0.35);
+  border-color: rgba(var(--accent-rgb), 0.35);
   color: var(--sage-deep);
   background: var(--sage-soft);
 }
@@ -754,7 +852,7 @@ select:disabled option {
 .tunnel-import-btn.is-ready:not([disabled]) {
   border-color: var(--sage);
   color: var(--sage-deep);
-  box-shadow: 0 0 0 3px rgba(93, 138, 116, 0.14);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.14);
 }
 
 .mt-health-row {
@@ -790,8 +888,8 @@ select:disabled option {
 }
 
 .btn--primary[disabled] {
-  background: #8aada0;
-  border-color: #8aada0;
+  background: var(--btn-disabled);
+  border-color: var(--btn-disabled);
   color: #f4f7f6;
   box-shadow: none;
 }
@@ -829,6 +927,14 @@ select:disabled option {
 .footer-version,
 .footer-update-branch {
   color: var(--muted);
+}
+
+.footer-update-branch select {
+  max-width: min(100%, 16rem);
+}
+
+#footerTheme {
+  min-width: 11.5rem;
 }
 
 .footer-update-error {
@@ -943,7 +1049,7 @@ select:disabled option {
 }
 
 .access-cert-card.is-ok {
-  border-color: rgba(93, 138, 116, 0.45);
+  border-color: rgba(var(--accent-rgb), 0.45);
   background: var(--sage-soft);
 }
 

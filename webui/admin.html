@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="sage">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,8 +7,19 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270102-8" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20270102-7" />
+    <script>
+      (function () {
+        var allowed = { sage: 1, slate: 1, copper: 1, pine: 1 };
+        var theme = "sage";
+        try {
+          var saved = localStorage.getItem("awgPanelTheme");
+          if (saved && allowed[saved]) theme = saved;
+        } catch (e) {}
+        document.documentElement.setAttribute("data-theme", theme);
+      })();
+    </script>
+    <link rel="stylesheet" href="./styles.css?v=20270102-10" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20270102-10" />
   </head>
   <body>
     <div class="app">
@@ -1203,6 +1214,15 @@
                 <option value="dev">dev</option>
               </select>
             </label>
+            <label class="footer-update-branch" for="footerTheme">
+              <span>Тема</span>
+              <select id="footerTheme" aria-label="Тема оформления">
+                <option value="sage">Графит и шалфей</option>
+                <option value="slate">Графит и сланец</option>
+                <option value="copper">Графит и медь</option>
+                <option value="pine">Графит и хвоя</option>
+              </select>
+            </label>
           </div>
         </div>
         <p class="footer-update-error hidden" id="footerUpdateError" role="alert"></p>
@@ -1686,7 +1706,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270102-9"></script>
+    <script src="./app.js?v=20270102-11"></script>
   </body>
 </html>
 

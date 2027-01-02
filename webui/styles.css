@@ -1619,11 +1619,11 @@ select:disabled option {
   0%,
   100% {
     filter: brightness(1);
-    box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22);
+    box-shadow: 0 8px 18px rgba(var(--accent-deep-rgb), 0.22);
   }
   50% {
     filter: brightness(1.12);
-    box-shadow: 0 0 0 4px rgba(77, 119, 100, 0.42);
+    box-shadow: 0 0 0 4px rgba(var(--accent-deep-rgb), 0.42);
   }
 }
 
@@ -1641,7 +1641,7 @@ select:disabled option {
 @media (prefers-reduced-motion: reduce) {
   .btn--save-needed:not([disabled]) {
     animation: none;
-    outline: 3px solid #4d7764;
+    outline: 3px solid var(--btn-lo, #4d7764);
     outline-offset: 2px;
   }
 }

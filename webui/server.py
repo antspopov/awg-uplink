@@ -7896,6 +7896,16 @@ def self_test() -> None:
             assert "ifaceFwCustomIngress" in admin_src
             assert "ifaceFwCustomEgress" in admin_src
             assert "notifyOffNotice" in admin_src
+            assert 'id="footerTheme"' in admin_src
+            assert "Графит и шалфей" in admin_src
+            assert "Графит и сланец" in admin_src
+            assert "Графит и медь" in admin_src
+            assert "Графит и хвоя" in admin_src
+            assert "awgPanelTheme" in admin_src
+            assert "initPanelTheme" in app_src
+            assert 'html[data-theme="slate"]' in shell_src
+            assert 'html[data-theme="copper"]' in shell_src
+            assert 'html[data-theme="pine"]' in shell_src
             assert "Интерфейсы и файрвол" in admin_src
             assert 'data-screen="interfaces">Интерфейсы и файрвол<' in admin_src
             assert 'input.setAttribute("role", "switch")' in app_src
