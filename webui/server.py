@@ -7811,7 +7811,11 @@ def self_test() -> None:
             assert "data-service-shared" in app_src or "serviceShared" in app_src
             assert "Сохраняем прежние переключатели" in server_src or "прежние переключатели" in server_src
             assert "ifaceFwCustomAdd" in app_src
+            assert "ifaceFwCustomModalAddBtn" in app_src
+            assert "edit.disabled = true" in app_src
+            assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
+            assert "ifaceFwCustomModalOverlay" in admin_src
             assert "Интерфейсы и файрвол" in admin_src
             assert ">Интерфейсы<" not in admin_src
             assert 'input.setAttribute("role", "switch")' in app_src

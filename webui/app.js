@@ -650,6 +650,7 @@ function openDialogWithDefaultAction() {
     "amneziaAdminModalOverlay",
     "amneziaUserModalOverlay",
     "mtpUserModalOverlay",
+    "ifaceFwCustomModalOverlay",
   ];
   for (const id of overlayIds) {
     if (overlayIsOpen(id)) return document.getElementById(id);
@@ -3934,6 +3935,7 @@ function renderIfaceFirewallServices(fw, cfg) {
     line.dataset.service = row.id;
     line.dataset.prevIngress = row.ingress ? "1" : "0";
     line.dataset.prevEgress = row.egress ? "1" : "0";
+    line.dataset.portEditable = row.port_editable ? "1" : "0";
     if (row.custom) {
       line.dataset.custom = "1";
       line.dataset.customName = row.name || "";
@@ -3962,36 +3964,46 @@ function renderIfaceFirewallServices(fw, cfg) {
     portWrap.appendChild(port);
     const editCell = document.createElement("div");
     editCell.className = "iface-fw-service__action";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "mini-btn user-action iface-fw-service__edit";
+    edit.dataset.serviceEdit = row.id;
+    edit.textContent = "✎";
     if (row.port_editable) {
-      const edit = document.createElement("button");
-      edit.type = "button";
-      edit.className = "mini-btn user-action iface-fw-service__edit";
-      edit.dataset.serviceEdit = row.id;
       edit.title = "Изменить порт";
       edit.setAttribute("aria-label", "Изменить порт " + (row.label || row.id));
-      edit.textContent = "✎";
       edit.addEventListener("click", () => {
+        if (edit.disabled) return;
         openIfacePortModal(row.id, row.label || row.id, port.value || row.port);
       });
-      editCell.appendChild(edit);
+    } else {
+      edit.disabled = true;
+      edit.title = "Порт этой службы изменить нельзя";
+      edit.setAttribute("aria-label", "Порт службы " + (row.label || row.id) + " изменить нельзя");
     }
+    editCell.appendChild(edit);
     const removeCell = document.createElement("div");
     removeCell.className = "iface-fw-service__action";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "mini-btn user-action iface-fw-service__remove";
+    remove.dataset.serviceRemove = row.id;
+    remove.textContent = "✕";
     if (row.custom) {
-      const remove = document.createElement("button");
-      remove.type = "button";
-      remove.className = "mini-btn user-action iface-fw-service__remove";
-      remove.dataset.serviceRemove = row.id;
       remove.title = "Удалить службу";
       remove.setAttribute("aria-label", "Удалить службу " + (row.label || row.id));
-      remove.textContent = "✕";
       remove.addEventListener("click", () => {
+        if (remove.disabled) return;
         const fw = collectIfaceFirewallDraft();
         renderIfaceFirewallServices({ service_rows: fw.rows.filter((item) => item.id !== row.id) }, currentIfaceCfgFromForm());
         if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
       });
-      removeCell.appendChild(remove);
+    } else {
+      remove.disabled = true;
+      remove.title = "Встроенную службу удалить нельзя";
+      remove.setAttribute("aria-label", "Встроенную службу " + (row.label || row.id) + " удалить нельзя");
     }
+    removeCell.appendChild(remove);
     const sharedOn = Boolean(row.ingress || row.egress || row.open_ingress || row.open_egress);
     const sharedLocked = Boolean(row.ingress_locked || row.egress_locked);
     const status = document.createElement("div");
@@ -4130,7 +4142,7 @@ function collectIfaceFirewallDraft() {
         egress: sides.egress,
         ingress_locked: sides.shared ? Boolean(sides.locked) : Boolean(sides.ingressLocked),
         egress_locked: sides.shared ? Boolean(sides.locked) : Boolean(sides.egressLocked),
-        port_editable: Boolean(line.querySelector("[data-service-edit]")),
+        port_editable: line.dataset.portEditable === "1",
         running: statuses.includes("запущена"),
         open_ingress: sides.shared ? open : sides.ingress,
         open_egress: sides.shared ? open : sides.egress,
@@ -4230,28 +4242,67 @@ function fillIfaceFirewallForm(fw, cfg) {
   updateIfaceFwReservedUI(data, cfg);
 }
 
-function addIfaceCustomService() {
+function setIfaceCustomModalResult(text) {
+  const result = $("ifaceFwCustomModalResult");
+  if (result) result.textContent = text || "";
+}
+
+function closeIfaceCustomModal() {
+  const overlay = $("ifaceFwCustomModalOverlay");
+  if (!overlay) return;
+  overlay.classList.add("hidden");
+  overlay.setAttribute("aria-hidden", "true");
+  setIfaceCustomModalResult("");
+}
+
+function openIfaceCustomModal() {
+  const overlay = $("ifaceFwCustomModalOverlay");
+  if (!overlay) return;
+  if ($("ifaceFwCustomName")) $("ifaceFwCustomName").value = "";
+  if ($("ifaceFwCustomPort")) $("ifaceFwCustomPort").value = "";
+  if ($("ifaceFwCustomProto")) $("ifaceFwCustomProto").value = "tcp";
+  setIfaceCustomModalResult("");
+  overlay.classList.remove("hidden");
+  overlay.setAttribute("aria-hidden", "false");
+  ($("ifaceFwCustomName") || $("ifaceFwCustomPort"))?.focus();
+}
+
+function initIfaceCustomModal() {
+  const overlay = $("ifaceFwCustomModalOverlay");
+  if (!overlay) return;
+  $("ifaceFwCustomAdd")?.addEventListener("click", openIfaceCustomModal);
+  $("ifaceFwCustomModalCancelBtn")?.addEventListener("click", closeIfaceCustomModal);
+  $("ifaceFwCustomModalCloseBtn")?.addEventListener("click", closeIfaceCustomModal);
+  overlay.addEventListener("click", (ev) => {
+    if (ev.target === overlay) closeIfaceCustomModal();
+  });
+  $("ifaceFwCustomModalAddBtn")?.addEventListener("click", () => {
+    addIfaceCustomService();
+  });
+}
+
+async function addIfaceCustomService() {
   const name = ($("ifaceFwCustomName") && $("ifaceFwCustomName").value) || "";
   const port = Number(($("ifaceFwCustomPort") && $("ifaceFwCustomPort").value) || 0);
   const proto = String(($("ifaceFwCustomProto") && $("ifaceFwCustomProto").value) || "tcp").toLowerCase();
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    toast("Укажите порт от 1 до 65535.", "error", 2400);
+    setIfaceCustomModalResult("Укажите порт от 1 до 65535.");
     return;
   }
   if (proto !== "tcp" && proto !== "udp") {
-    toast("Протокол должен быть TCP или UDP.", "error", 2400);
+    setIfaceCustomModalResult("Протокол должен быть TCP или UDP.");
     return;
   }
   const draft = collectIfaceFirewallDraft();
   if (proto === "tcp") {
     const builtin = draft.rows.filter((row) => !row.custom).map((row) => Number(row.port));
     if (builtin.includes(port)) {
-      toast(`Порт ${port}/TCP уже занят встроенной службой.`, "error", 2800);
+      setIfaceCustomModalResult(`Порт ${port}/TCP уже занят встроенной службой.`);
       return;
     }
   }
   if (draft.custom_services.some((row) => Number(row.port) === port && row.proto === proto)) {
-    toast(`Порт ${port}/${proto.toUpperCase()} уже добавлен.`, "error", 2400);
+    setIfaceCustomModalResult(`Порт ${port}/${proto.toUpperCase()} уже добавлен.`);
     return;
   }
   const id = `custom-${proto}-${port}`;
@@ -4273,9 +4324,18 @@ function addIfaceCustomService() {
     status: "",
   });
   renderIfaceFirewallServices({ service_rows: draft.rows }, currentIfaceCfgFromForm());
-  if ($("ifaceFwCustomName")) $("ifaceFwCustomName").value = "";
-  if ($("ifaceFwCustomPort")) $("ifaceFwCustomPort").value = "";
-  if (window.__awgState) window.__awgState.ifaceFwSyncDirty = true;
+  setIfaceCustomModalResult("Сохраняю службу…");
+  const addBtn = $("ifaceFwCustomModalAddBtn");
+  if (addBtn) addBtn.disabled = true;
+  const saved = await saveInterfaceConfig();
+  if (addBtn) addBtn.disabled = false;
+  if (!saved) {
+    renderIfaceFirewallServices({ service_rows: draft.rows.filter((item) => item.id !== id) }, currentIfaceCfgFromForm());
+    setIfaceCustomModalResult("Служба не добавлена. Исправьте значение или нажмите «Отмена».");
+    return;
+  }
+  closeIfaceCustomModal();
+  toast("Служба " + ifaceFwCustomLabel(name, port, proto) + " добавлена.", "ok", 3200);
 }
 
 function updateIfaceFwReservedUI(fw, cfg) {
@@ -4397,9 +4457,6 @@ function initIfaceFirewallSync(state) {
     if (!el) continue;
     el.addEventListener("change", mark);
     el.addEventListener("input", mark);
-  }
-  if ($("ifaceFwCustomAdd")) {
-    $("ifaceFwCustomAdd").addEventListener("click", addIfaceCustomService);
   }
   for (const id of ["egressDev", "egressIp", "ingressDev", "ingressIp"]) {
     const el = document.getElementById(id);
@@ -5414,6 +5471,7 @@ async function main() {
   initPanelAdmins();
   initInterfaceSave();
   initIfacePortModal();
+  initIfaceCustomModal();
   initAccessPanel();
   initNetplanEditor();
   setInterfaceConfigGateLocked(true);

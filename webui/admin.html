@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270102-2" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20261230-4" />
+    <link rel="stylesheet" href="./styles.css?v=20270102-3" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20270102-1" />
   </head>
   <body>
     <div class="app">
@@ -311,21 +311,6 @@
               <p class="iface-fw-reserved-note" id="ifaceFwReservedNote"></p>
               <div class="iface-fw-services" id="ifaceFwServices"></div>
               <div class="iface-fw-add" id="ifaceFwAdd">
-                <div class="field">
-                  <label for="ifaceFwCustomName">Имя службы</label>
-                  <input id="ifaceFwCustomName" type="text" maxlength="64" placeholder="необязательно" />
-                </div>
-                <div class="field">
-                  <label for="ifaceFwCustomPort">Порт</label>
-                  <input id="ifaceFwCustomPort" type="number" min="1" max="65535" />
-                </div>
-                <div class="field">
-                  <label for="ifaceFwCustomProto">Протокол</label>
-                  <select id="ifaceFwCustomProto">
-                    <option value="tcp">TCP</option>
-                    <option value="udp">UDP</option>
-                  </select>
-                </div>
                 <button class="btn" type="button" id="ifaceFwCustomAdd">Добавить службу</button>
               </div>
             </div>
@@ -1253,6 +1238,37 @@
       </div>
     </div>
 
+    <div class="modal-overlay hidden" id="ifaceFwCustomModalOverlay" aria-hidden="true">
+      <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="ifaceFwCustomModalTitle">
+        <div class="modal-head">
+          <div class="modal-title" id="ifaceFwCustomModalTitle">Добавить службу</div>
+          <button class="icon-btn" id="ifaceFwCustomModalCloseBtn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label for="ifaceFwCustomName">Имя службы</label>
+            <input id="ifaceFwCustomName" type="text" maxlength="64" placeholder="необязательно" />
+          </div>
+          <div class="field">
+            <label for="ifaceFwCustomPort">Порт</label>
+            <input id="ifaceFwCustomPort" type="number" min="1" max="65535" />
+          </div>
+          <div class="field">
+            <label for="ifaceFwCustomProto">Протокол</label>
+            <select id="ifaceFwCustomProto">
+              <option value="tcp">TCP</option>
+              <option value="udp">UDP</option>
+            </select>
+          </div>
+          <div class="help" id="ifaceFwCustomModalResult" role="status"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" type="button" id="ifaceFwCustomModalCancelBtn">Отмена</button>
+          <button class="btn btn--primary" type="button" id="ifaceFwCustomModalAddBtn" data-default-action>Добавить службу</button>
+        </div>
+      </div>
+    </div>
+
     <div class="modal-overlay hidden" id="ifacePortModalOverlay" aria-hidden="true">
       <div class="modal modal--narrow" role="dialog" aria-modal="true" aria-labelledby="ifacePortModalTitle">
         <div class="modal-head">
@@ -1638,7 +1654,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270102-2"></script>
+    <script src="./app.js?v=20270102-3"></script>
   </body>
 </html>
 

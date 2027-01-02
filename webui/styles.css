@@ -672,28 +672,14 @@ body::before {
   color: var(--text);
 }
 
-.iface-fw-service__remove {
-  min-width: 36px;
-  padding: 0 8px;
-  font-size: 14px;
-}
-
 .iface-fw-add {
-  display: grid;
-  grid-template-columns: minmax(140px, 1.4fr) 110px 110px max-content;
-  gap: 12px;
-  align-items: end;
+  display: flex;
+  justify-content: flex-start;
   margin: 4px 0 8px;
 }
 
 .iface-fw-add .btn {
   height: 38px;
-}
-
-@media (max-width: 860px) {
-  .iface-fw-add {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 
 .iface-fw-service__port {
@@ -713,10 +699,22 @@ body::before {
   width: 88px;
 }
 
-.iface-fw-service__edit {
-  min-width: 36px;
-  padding: 0 8px;
+.iface-fw-service__edit,
+.iface-fw-service__remove {
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  padding: 0;
   font-size: 14px;
+  box-sizing: border-box;
+}
+
+.iface-fw-service__edit[disabled],
+.iface-fw-service__remove[disabled] {
+  opacity: 0.38;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .iface-fw-service__side {
@@ -745,7 +743,7 @@ body::before {
 @media (max-width: 860px) {
   .iface-fw-service,
   .iface-fw-service--shared {
-    grid-template-columns: minmax(0, 1fr) 40px 40px;
+    grid-template-columns: minmax(0, 1fr) 28px 28px;
     grid-template-areas:
       "name edit remove"
       "port port port"
@@ -1535,6 +1533,13 @@ select:disabled option {
     box-sizing: border-box;
   }
 
+  .iface-fw-service__edit,
+  .iface-fw-service__remove {
+    width: 28px;
+    min-width: 28px;
+    max-width: 28px;
+  }
+
 }
 
 .btn:hover {
@@ -1875,6 +1880,15 @@ select:disabled option {
 .user-action {
   min-width: 78px;
   width: auto;
+}
+
+.iface-fw-service .iface-fw-service__edit,
+.iface-fw-service .iface-fw-service__remove {
+  width: 28px;
+  min-width: 28px;
+  max-width: 28px;
+  height: 28px;
+  padding: 0;
 }
 
 @media (max-width: 720px) {

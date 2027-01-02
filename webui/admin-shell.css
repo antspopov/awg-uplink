@@ -254,7 +254,7 @@ select:disabled option {
 .admin-nav {
   position: sticky;
   top: 78px;
-  align-self: start;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   gap: 4px;
