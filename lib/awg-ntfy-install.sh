@@ -419,8 +419,33 @@ p.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8
 PY
 }
 
+notifications_sending_enabled() {
+  python3 - <<'PY' "$NOTIFY_JSON"
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if not p.exists():
+    print("1")
+    raise SystemExit(0)
+try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+except Exception:
+    print("1")
+    raise SystemExit(0)
+if not isinstance(data, dict):
+    print("1")
+    raise SystemExit(0)
+print("1" if data.get("enabled", True) else "0")
+PY
+}
+
 enable_ntfy_service() {
   systemctl daemon-reload
+  if [[ "$(notifications_sending_enabled)" != "1" ]]; then
+    systemctl disable --now ntfy.service >/dev/null 2>&1 || systemctl disable --now ntfy >/dev/null 2>&1 || true
+    log "notifications sending is off; ntfy stays stopped"
+    return 0
+  fi
   systemctl enable ntfy.service >/dev/null 2>&1 || systemctl enable ntfy >/dev/null 2>&1 || true
   systemctl restart ntfy.service 2>/dev/null || systemctl restart ntfy 2>/dev/null || die "failed to restart ntfy"
 }

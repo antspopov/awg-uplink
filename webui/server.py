@@ -3189,6 +3189,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     base["notify_state"][k] = ns[k]
         if "_publisher_pass" in obj:
             base["_publisher_pass"] = obj["_publisher_pass"]
+        restore = obj.get("firewall_restore")
+        if isinstance(restore, dict):
+            base["firewall_restore"] = {
+                "ingress": bool(restore.get("ingress", True)),
+                "egress": bool(restore.get("egress", False)),
+            }
         return base
 
     def _store_notifications_config(self, cfg: dict) -> None:
@@ -3245,10 +3251,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 )
             if new_text != text:
                 path.write_text(new_text, encoding="utf-8")
-                for unit in ("ntfy.service", "ntfy"):
-                    rc, _, _ = _run(["systemctl", "restart", unit], timeout=15.0)
-                    if rc == 0:
-                        break
+                if bool(self._load_notifications_config().get("enabled")):
+                    for unit in ("ntfy.service", "ntfy"):
+                        rc, _, _ = _run(["systemctl", "restart", unit], timeout=15.0)
+                        if rc == 0:
+                            break
         except OSError:
             pass
 
@@ -3362,7 +3369,100 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 "service_start_errors": bool(alerts_in.get("service_start_errors", True)),
             }
         self._store_notifications_config(cur)
+        self._sync_notifications_sending_runtime()
         return {"ok": True, "config": self._notifications_public_payload()}
+
+    def _systemd_unit_known(self, unit: str) -> bool:
+        try:
+            rc, out, _ = _run(["systemctl", "show", "-p", "LoadState", "--value", unit], timeout=3.0)
+        except Exception:
+            return False
+        state = (out or "").strip()
+        return rc == 0 and bool(state) and state != "not-found"
+
+    def _ntfy_units(self) -> list[str]:
+        return [unit for unit in ("ntfy.service", "ntfy") if self._systemd_unit_known(unit)]
+
+    def _set_ntfy_running(self, running: bool) -> None:
+        units = self._ntfy_units()
+        if not units:
+            return
+        action = ["enable", "--now"] if running else ["disable", "--now"]
+        last_err = ""
+        for unit in units:
+            try:
+                rc, out, err = _run(["systemctl", *action, unit], timeout=25.0)
+            except Exception as ex:
+                last_err = str(ex)
+                continue
+            if rc == 0:
+                return
+            last_err = (err or out or f"systemctl {action[0]} {unit} failed").strip()
+        raise RuntimeError(last_err or ("не удалось запустить ntfy" if running else "не удалось остановить ntfy"))
+
+    def _notifications_firewall_restore_row(self, cfg: dict, current: dict) -> dict:
+        restore = cfg.get("firewall_restore")
+        if isinstance(restore, dict):
+            return {
+                "ingress": bool(restore.get("ingress", True)),
+                "egress": bool(restore.get("egress", False)),
+            }
+        if current.get("ingress") or current.get("egress"):
+            return {
+                "ingress": bool(current.get("ingress")),
+                "egress": bool(current.get("egress")),
+            }
+        return {"ingress": True, "egress": False}
+
+    def _write_notifications_firewall_row(self, row: dict) -> None:
+        iface = self._load_iface_config()
+        if not isinstance(iface, dict) or not iface:
+            return
+        fw = iface.get("firewall") if isinstance(iface.get("firewall"), dict) else {}
+        composed = fwsvc.compose_firewall(fw)
+        services = dict(composed.get("services") or {})
+        services["notifications"] = {
+            "ingress": bool(row.get("ingress")),
+            "egress": bool(row.get("egress")),
+        }
+        next_fw = dict(composed)
+        next_fw["services"] = services
+        iface = dict(iface)
+        iface["firewall"] = self._store_iface_firewall_effective(iface, next_fw)
+        self._store_iface_config(iface)
+        if self._systemd_unit_known("awg-uplink-firewall.service"):
+            try:
+                rc, out, err = _run(["systemctl", "restart", "awg-uplink-firewall.service"], timeout=30.0)
+            except Exception as ex:
+                raise RuntimeError(str(ex)) from ex
+            if rc != 0:
+                raise RuntimeError((err or out or "не удалось применить файрвол уведомлений").strip())
+
+    def _sync_notifications_sending_runtime(self) -> None:
+        path = Path(self._webui_notifications_json())
+        if not path.is_file():
+            return
+        cfg = self._load_notifications_config()
+        enabled = bool(cfg.get("enabled"))
+        iface = self._load_iface_config()
+        fw = iface.get("firewall") if isinstance(iface, dict) and isinstance(iface.get("firewall"), dict) else {}
+        current = (fwsvc.compose_firewall(fw).get("services") or {}).get("notifications") or {}
+        if not isinstance(current, dict):
+            current = {}
+        if enabled:
+            self._set_ntfy_running(True)
+            restore = cfg.get("firewall_restore")
+            if isinstance(restore, dict):
+                self._write_notifications_firewall_row(self._notifications_firewall_restore_row(cfg, current))
+                cfg.pop("firewall_restore", None)
+                self._store_notifications_config(cfg)
+            return
+        restore = self._notifications_firewall_restore_row(cfg, current)
+        if cfg.get("firewall_restore") != restore:
+            cfg["firewall_restore"] = restore
+            self._store_notifications_config(cfg)
+        self._write_notifications_firewall_row({"ingress": False, "egress": False})
+        self._set_ntfy_running(False)
 
     def _service_is_active(self, unit: str) -> bool:
         rc, out, _ = _run(["systemctl", "is-active", unit], timeout=2.0)
@@ -7932,6 +8032,11 @@ def self_test() -> None:
             assert "applySelectedRouteMode" in app_src
             assert "/api/net/routing/mode" in app_src
             assert "syncNotifySettingsLock" in app_src
+            assert "_sync_notifications_sending_runtime" in server_src
+            assert "firewall_restore" in server_src
+            save_notify_src = server_src.split("def _op_notifications_save", 1)[1].split("def _systemd_unit_known", 1)[0]
+            assert "_sync_notifications_sending_runtime()" in save_notify_src
+            assert "уведомления выключены" in app_src
             lock_src = app_src.split("function syncNotifySettingsLock", 1)[1].split("function copyNotifyField", 1)[0]
             assert "notify-subscribe-block" in lock_src
             assert "notifyCopyServerBtn" in lock_src
@@ -7993,6 +8098,81 @@ def self_test() -> None:
             )
             assert "schedule_drop_closed_egress_sessions" in fw_src
             assert "SESSION_DROP_DELAY_SEC" in fw_src
+            (cfg / "notifications.json").write_text(
+                json.dumps(
+                    {
+                        "enabled": True,
+                        "server_url": "https://docs.example.test:5001",
+                        "topic": "keep-topic",
+                        "alerts": {
+                            "tunnels": True,
+                            "list_update_errors": True,
+                            "service_start_errors": True,
+                        },
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (cfg / "interfaces.json").write_text(
+                json.dumps(
+                    {
+                        "egress_dev": "lo",
+                        "egress_ip": "127.0.0.1",
+                        "ingress_dev": "lo",
+                        "ingress_ip": "127.0.0.1",
+                        "firewall": {
+                            "enabled": True,
+                            "services": {
+                                "notifications": {"ingress": True, "egress": True},
+                            },
+                        },
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            boot = WebUIHandler.__new__(WebUIHandler)
+            boot._op_notifications_save(
+                {
+                    "enabled": False,
+                    "alerts": {
+                        "tunnels": True,
+                        "list_update_errors": False,
+                        "service_start_errors": True,
+                    },
+                }
+            )
+            saved_notify = json.loads((cfg / "notifications.json").read_text(encoding="utf-8"))
+            saved_iface = json.loads((cfg / "interfaces.json").read_text(encoding="utf-8"))
+            saved_row = ((saved_iface.get("firewall") or {}).get("services") or {}).get("notifications") or {}
+            assert saved_notify.get("enabled") is False
+            assert saved_notify.get("topic") == "keep-topic"
+            assert saved_notify.get("firewall_restore") == {"ingress": True, "egress": True}
+            assert saved_row.get("ingress") is False
+            assert saved_row.get("egress") is False
+            boot._op_notifications_save(
+                {
+                    "enabled": True,
+                    "alerts": {
+                        "tunnels": True,
+                        "list_update_errors": False,
+                        "service_start_errors": True,
+                    },
+                }
+            )
+            saved_notify = json.loads((cfg / "notifications.json").read_text(encoding="utf-8"))
+            saved_iface = json.loads((cfg / "interfaces.json").read_text(encoding="utf-8"))
+            saved_row = ((saved_iface.get("firewall") or {}).get("services") or {}).get("notifications") or {}
+            assert saved_notify.get("enabled") is True
+            assert saved_notify.get("topic") == "keep-topic"
+            assert "firewall_restore" not in saved_notify
+            assert saved_row.get("ingress") is True
+            assert saved_row.get("egress") is True
     finally:
         for key, value in saved_env.items():
             if value is None:
@@ -8020,6 +8200,11 @@ def main():
     args = parser.parse_args()
     _restore_dev_version_commit()
     _load_mtproto_install_status()
+    try:
+        boot = WebUIHandler.__new__(WebUIHandler)
+        boot._sync_notifications_sending_runtime()
+    except Exception as ex:
+        print(f"notifications runtime sync failed: {ex}", flush=True)
 
     auth_enabled = not args.no_auth
     realm = panel_admins.REALM

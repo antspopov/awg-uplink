@@ -3576,10 +3576,10 @@ async function refreshNotificationsPanel() {
     const enabledNow = Boolean($("notifyEnabledToggle") && $("notifyEnabledToggle").checked);
     if (!hasTopic) {
       setStatusById("notifyServiceStatus", "dot--warn", "не настроено (запустите bootstrap)");
-    } else if (!svcOk) {
-      setStatusById("notifyServiceStatus", "dot--bad", "сервис ntfy не активен");
     } else if (!enabledNow) {
       setStatusById("notifyServiceStatus", "dot--warn", "уведомления выключены");
+    } else if (!svcOk) {
+      setStatusById("notifyServiceStatus", "dot--bad", "сервис ntfy не активен");
     } else {
       setStatusById("notifyServiceStatus", "dot--ok", "готово к отправке");
     }
@@ -3812,15 +3812,20 @@ function initNotificationsPanel() {
     const btn = $("notifySaveBtn");
     try {
       btn.disabled = true;
-      await postJson("/api/notifications/save", {
-        enabled: $("notifyEnabledToggle").checked,
-        alerts: {
-          tunnels: $("notifyAlertTunnels").checked,
-          list_update_errors: $("notifyAlertListErrors").checked,
-          service_start_errors: $("notifyAlertServiceErrors").checked,
-        },
+      await withBusyOverlay("Сохраняем настройки уведомлений…", async () => {
+        await postJson("/api/notifications/save", {
+          enabled: $("notifyEnabledToggle").checked,
+          alerts: {
+            tunnels: $("notifyAlertTunnels").checked,
+            list_update_errors: $("notifyAlertListErrors").checked,
+            service_start_errors: $("notifyAlertServiceErrors").checked,
+          },
+        });
       });
       await refreshNotificationsPanel();
+      if (window.__awgState && !saveFormIsDirty("interfaces")) {
+        await initNetworkForm(window.__awgState);
+      }
       captureSaveSnapshot("notify");
       toast("Настройки уведомлений сохранены.", "ok", 2400);
     } catch (e) {
