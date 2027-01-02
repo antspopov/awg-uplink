@@ -600,6 +600,19 @@ select:disabled option {
   color: #f4f7f6;
 }
 
+.btn--save {
+  background: linear-gradient(180deg, #3dcc84, #1f9f62);
+  color: #ffffff;
+  border-color: #1a8a54;
+  box-shadow: 0 8px 18px rgba(31, 159, 98, 0.38);
+}
+
+.btn--save:hover:not([disabled]) {
+  background: linear-gradient(180deg, #4ad892, #27ad6c);
+  border-color: #1f9f62;
+  color: #ffffff;
+}
+
 .btn--danger,
 .mini-btn--danger {
   color: #f4f7f6;
@@ -626,6 +639,10 @@ select:disabled option {
 
 .modal-actions .btn--primary[data-default-action] {
   box-shadow: 0 8px 18px rgba(77, 119, 100, 0.22), 0 0 0 2px rgba(77, 119, 100, 0.35);
+}
+
+.modal-actions .btn--save[data-default-action] {
+  box-shadow: 0 8px 18px rgba(31, 159, 98, 0.38), 0 0 0 2px rgba(31, 159, 98, 0.4);
 }
 
 .btn--ghost {
@@ -794,6 +811,15 @@ select:disabled option {
   border-color: #8aada0;
   color: #f4f7f6;
   box-shadow: none;
+}
+
+.btn--save[disabled] {
+  background: #c5d5cc;
+  border-color: #c5d5cc;
+  color: #5d6d66;
+  box-shadow: none;
+  animation: none;
+  filter: none;
 }
 
 .reconnect-notice {

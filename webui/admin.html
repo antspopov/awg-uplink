@@ -7,8 +7,8 @@
     <base id="baseTag" href="./" />
     <link rel="icon" href="./admin-favicon.svg" />
     <meta name="theme-color" content="#23292f" />
-    <link rel="stylesheet" href="./styles.css?v=20270102-3" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20270102-1" />
+    <link rel="stylesheet" href="./styles.css?v=20270102-5" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20270102-5" />
   </head>
   <body>
     <div class="app">
@@ -316,10 +316,11 @@
             </div>
           </div>
 
+          <p class="save-needed-notice" id="ifaceSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
             <div class="actions-note">Проверьте параметры перед сохранением.</div>
             <button class="btn" type="button" id="netplanOpenBtn">Правка netplan</button>
-            <button class="btn btn--primary" type="button" id="ifaceSaveBtn">Сохранить</button>
+            <button class="btn btn--primary btn--save" type="button" id="ifaceSaveBtn">Сохранить</button>
           </div>
           <div class="iface-reopen-notice" id="ifaceReopenNotice" hidden role="alert">
             <p id="ifaceReopenText"></p>
@@ -399,9 +400,10 @@
             <p class="help" id="accessSaveError"></p>
           </div>
 
+          <p class="save-needed-notice" id="accessSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
             <div class="actions-note">Повторное сохранение того же домена и IP оставляет текущий сертификат.</div>
-            <button class="btn btn--primary" type="button" id="accessSaveBtn">Сохранить</button>
+            <button class="btn btn--primary btn--save" type="button" id="accessSaveBtn">Сохранить</button>
           </div>
           </div>
 
@@ -560,8 +562,9 @@
                   <input id="tunnelHealthInterval" type="number" min="5" step="1" value="30" placeholder="30" />
                 </div>
               </div>
+              <p class="save-needed-notice" id="tunnelSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
               <div class="panel-actions">
-                <button class="btn btn--primary" type="button" id="tunnelSettingsSaveBtn">Сохранить проверку связи</button>
+                <button class="btn btn--primary btn--save" type="button" id="tunnelSettingsSaveBtn">Сохранить проверку связи</button>
               </div>
             </div>
           </div>
@@ -662,8 +665,9 @@
             </fieldset>
           </div>
 
+          <p class="save-needed-notice" id="routingSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
-            <button class="btn btn--primary" id="geoApplyBtn" type="button" disabled>Применить</button>
+            <button class="btn btn--primary btn--save" id="geoApplyBtn" type="button" disabled>Сохранить</button>
           </div>
 
           </div>
@@ -797,17 +801,18 @@
               </div>
               <div class="help">
                 Опция самостоятельна: не связана с подменой AmneziaDNS и режимами геомаршрутизации; действует по флагу в
-                <code>dns.json</code> после «Применить» или загрузки юнита при старте системы.
+                <code>dns.json</code> после «Сохранить» или загрузки юнита при старте системы.
               </div>
             </div>
 
             <div class="help">
-              Домены из защищённых готовых списков всегда уходят в dnscrypt; остальные готовые списки и include/exclude — при включённом режиме «по доменам» в georouting. Обновление списков — каждые 6 ч или по «Применить».
+              Домены из защищённых готовых списков всегда уходят в dnscrypt; остальные готовые списки и include/exclude — при включённом режиме «по доменам» в georouting. Обновление списков — каждые 6 ч или по «Сохранить».
             </div>
           </div>
 
+          <p class="save-needed-notice" id="dnsSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
-            <button class="btn btn--primary" id="dnsApplyBtn" type="button">Применить</button>
+            <button class="btn btn--primary btn--save" id="dnsApplyBtn" type="button">Сохранить</button>
           </div>
 
           </div>
@@ -936,11 +941,12 @@
             </div>
           </div>
 
+          <p class="save-needed-notice" id="notifySaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
             <div class="panel-actions__start">
               <button class="btn" id="notifyTestBtn" type="button">Тестовое уведомление</button>
             </div>
-            <button class="btn btn--primary" id="notifySaveBtn" type="button">Сохранить</button>
+            <button class="btn btn--primary btn--save" id="notifySaveBtn" type="button">Сохранить</button>
           </div>
 
           </div>
@@ -1142,12 +1148,13 @@
             </div>
           </div>
 
+          <p class="save-needed-notice" id="coverSaveNotice" hidden role="status">Изменения нужно сохранить.</p>
           <div class="panel-actions">
             <div class="panel-actions__start">
               <button class="btn" type="button" id="coverPreviewBtn">Открыть сайт</button>
               <button class="btn" type="button" id="coverResetBtn">Сбросить</button>
             </div>
-            <button class="btn btn--primary" type="button" id="coverSaveBtn">Сохранить</button>
+            <button class="btn btn--primary btn--save" type="button" id="coverSaveBtn">Сохранить</button>
           </div>
           </div>
 
@@ -1285,7 +1292,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" type="button" id="ifacePortModalCancelBtn">Отмена</button>
-          <button class="btn btn--primary" type="button" id="ifacePortModalSaveBtn">Сохранить</button>
+          <button class="btn btn--primary btn--save" type="button" id="ifacePortModalSaveBtn">Сохранить</button>
         </div>
       </div>
     </div>
@@ -1348,7 +1355,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="importModalCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="importModalSaveBtn" type="button">Сохранить в форме</button>
+          <button class="btn btn--primary btn--save" id="importModalSaveBtn" type="button">Сохранить в форме</button>
         </div>
       </div>
     </div>
@@ -1372,7 +1379,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="mtpUserModalCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="mtpUserSaveBtn" type="button" data-default-action>Сохранить</button>
+          <button class="btn btn--primary btn--save" id="mtpUserSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1396,7 +1403,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="mtpConfigModalCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="mtpConfigSaveBtn" type="button">Сохранить config.toml</button>
+          <button class="btn btn--primary btn--save" id="mtpConfigSaveBtn" type="button">Сохранить config.toml</button>
         </div>
       </div>
     </div>
@@ -1412,7 +1419,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="geoListCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="geoListSaveBtn" type="button">Сохранить</button>
+          <button class="btn btn--primary btn--save" id="geoListSaveBtn" type="button">Сохранить</button>
         </div>
       </div>
     </div>
@@ -1456,7 +1463,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="netplanModalCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="netplanSaveBtn" type="button">Сохранить и применить</button>
+          <button class="btn btn--primary btn--save" id="netplanSaveBtn" type="button">Сохранить и применить</button>
         </div>
       </div>
     </div>
@@ -1506,7 +1513,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="panelAdminCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="panelAdminSaveBtn" type="button" data-default-action>Сохранить</button>
+          <button class="btn btn--primary btn--save" id="panelAdminSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1585,7 +1592,7 @@
         </div>
         <div class="modal-actions">
           <button class="btn" id="amneziaUserCancelBtn" type="button">Отмена</button>
-          <button class="btn btn--primary" id="amneziaUserSaveBtn" type="button" data-default-action>Сохранить</button>
+          <button class="btn btn--primary btn--save" id="amneziaUserSaveBtn" type="button" data-default-action>Сохранить</button>
         </div>
       </div>
     </div>
@@ -1654,7 +1661,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270102-3"></script>
+    <script src="./app.js?v=20270102-5"></script>
   </body>
 </html>
 

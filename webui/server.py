@@ -689,6 +689,41 @@ _MTPROTO_INSTALL_STATE: dict = {
     "phase": "",
 }
 
+
+def _mtproto_install_status_path() -> Path:
+    return Path(os.environ.get("AWG_WEBUI_STATE_DIR", "/var/lib/awg-uplink-webui")) / "mtproto-install-status.json"
+
+
+def _persist_mtproto_install_status(state: dict) -> None:
+    path = _mtproto_install_status_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _load_mtproto_install_status() -> None:
+    path = _mtproto_install_status_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, TypeError):
+        return
+    if not isinstance(raw, dict):
+        return
+    with _MTPROTO_INSTALL_LOCK:
+        _MTPROTO_INSTALL_STATE.update(raw)
+        if _MTPROTO_INSTALL_STATE.get("running"):
+            _MTPROTO_INSTALL_STATE["running"] = False
+            if _MTPROTO_INSTALL_STATE.get("ok") is not True:
+                _MTPROTO_INSTALL_STATE["ok"] = False
+                _MTPROTO_INSTALL_STATE["phase"] = "failed"
+                if not str(_MTPROTO_INSTALL_STATE.get("error") or "").strip():
+                    _MTPROTO_INSTALL_STATE["error"] = "установка MTProto прервана перезапуском панели"
+        _persist_mtproto_install_status(dict(_MTPROTO_INSTALL_STATE))
+
 _ASYNC_OPS_LOCK = threading.Lock()
 _ASYNC_OPS: dict[str, dict] = {}
 
@@ -5408,6 +5443,9 @@ class WebUIHandler(SimpleHTTPRequestHandler):
     def _set_mtproto_install_status(self, **updates):
         with _MTPROTO_INSTALL_LOCK:
             _MTPROTO_INSTALL_STATE.update(updates)
+            snapshot = dict(_MTPROTO_INSTALL_STATE)
+            snapshot["warnings"] = list(snapshot.get("warnings") or [])
+        _persist_mtproto_install_status(snapshot)
 
     def _start_async_op(self, name: str, worker):
         task_id = secrets.token_hex(12)
@@ -5653,6 +5691,11 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         new_port = self._mask_port()
         if old_port == new_port and fwsvc.mtproto_installed():
             return {"old_panel_port": old_port, "new_panel_port": new_port}
+        self._set_mtproto_install_status(
+            old_panel_port=old_port,
+            new_panel_port=new_port,
+            panel_reconnect=old_port != new_port,
+        )
         self._set_webui_env_key("AWG_UI_PANEL_PORT", str(new_port))
         os.environ["AWG_UI_PANEL_PORT"] = str(new_port)
         self._apply_panel_listen(new_port, keep_port=old_port)
@@ -5829,6 +5872,12 @@ class WebUIHandler(SimpleHTTPRequestHandler):
         moved = None
         try:
             moved = self._move_panel_for_mtproto_install()
+            if isinstance(moved, dict):
+                self._set_mtproto_install_status(
+                    old_panel_port=moved.get("old_panel_port"),
+                    new_panel_port=moved.get("new_panel_port"),
+                    panel_reconnect=moved.get("old_panel_port") != moved.get("new_panel_port"),
+                )
             rc, out, err = _run([installer], timeout=1800.0)
             if rc != 0:
                 msg = (err or out or "mtproto install failed").strip()
@@ -5842,6 +5891,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     ok=False,
                     error=msg,
                     phase="failed",
+                    new_panel_port=self._panel_port(),
+                    panel_reconnect=True,
                 )
                 return
 
@@ -5867,6 +5918,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                     error=msg,
                     warnings=warnings,
                     phase="failed",
+                    new_panel_port=self._panel_port(),
+                    panel_reconnect=True,
                 )
                 return
             for w in sync.get("warnings") or []:
@@ -5905,6 +5958,8 @@ class WebUIHandler(SimpleHTTPRequestHandler):
                 ok=False,
                 error=str(ex),
                 phase="failed",
+                new_panel_port=self._panel_port(),
+                panel_reconnect=True,
             )
 
     def _sync_mtproto_derived_config(
@@ -7800,6 +7855,12 @@ def self_test() -> None:
             assert "_iface_roles_swapped(prev, cfg)" in save_src
             assert "if _iface_split_active(cfg):" not in save_src.split("reopen_required", 1)[0][-400:]
             assert "followAnsweredPanelAddress" in app_src
+            assert "waitForMtprotoInstallStatus" in app_src
+            assert "followMtprotoPanelIfNeeded" in app_src
+            assert "resumeMtprotoInstallIfNeeded" in app_src
+            assert "btn--save" in (Path(__file__).resolve().parent / "admin-shell.css").read_text(encoding="utf-8")
+            assert "mtproto-install-status.json" in server_src
+            assert "panel_reconnect=old_port != new_port" in server_src
             assert "ifaceFwStatusItem" in app_src
             assert "iface-fw-service__edit" in app_src
             assert "mini-btn user-action iface-fw-service__edit" in app_src
@@ -7815,6 +7876,7 @@ def self_test() -> None:
             assert "edit.disabled = true" in app_src
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
+            assert "btn--save" in admin_src
             assert "ifaceFwCustomModalOverlay" in admin_src
             assert "Интерфейсы и файрвол" in admin_src
             assert ">Интерфейсы<" not in admin_src
@@ -7851,6 +7913,7 @@ def main():
     )
     args = parser.parse_args()
     _restore_dev_version_commit()
+    _load_mtproto_install_status()
 
     auth_enabled = not args.no_auth
     realm = panel_admins.REALM

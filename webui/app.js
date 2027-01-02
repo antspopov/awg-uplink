@@ -59,6 +59,145 @@ function basePath() {
   return (window.__AWG_BASE_PATH__ || "/").replace(/\/?$/, "/");
 }
 
+const SAVE_NEEDED_TEXT = "Изменения нужно сохранить.";
+const SAVE_WATCH = {
+  interfaces: { btn: "ifaceSaveBtn", notice: "ifaceSaveNotice" },
+  access: { btn: "accessSaveBtn", notice: "accessSaveNotice" },
+  tunnels: { btn: "tunnelSettingsSaveBtn", notice: "tunnelSaveNotice" },
+  routing: { btn: "geoApplyBtn", notice: "routingSaveNotice" },
+  dns: { btn: "dnsApplyBtn", notice: "dnsSaveNotice" },
+  notify: { btn: "notifySaveBtn", notice: "notifySaveNotice" },
+  cover: { btn: "coverSaveBtn", notice: "coverSaveNotice" },
+};
+window.__savedPanelForms = window.__savedPanelForms || {};
+
+function fieldValue(id) {
+  const el = document.getElementById(id);
+  if (!el) return "";
+  if (el.type === "checkbox") return el.checked ? "1" : "0";
+  return String(el.value || "");
+}
+
+function currentSaveSnapshot(key) {
+  if (key === "interfaces") {
+    let firewall = "";
+    try {
+      firewall = JSON.stringify(ifaceFirewallSaveBody());
+    } catch {
+      firewall = "";
+    }
+    return JSON.stringify({
+      egressDev: fieldValue("egressDev"),
+      egressIp: fieldValue("egressIp"),
+      egressGw: fieldValue("egressGw").trim(),
+      ingressDev: fieldValue("ingressDev"),
+      ingressIp: fieldValue("ingressIp"),
+      ingressGw: fieldValue("ingressGw").trim(),
+      firewall,
+    });
+  }
+  if (key === "access") {
+    return JSON.stringify({
+      ip: fieldValue("accessPublicIp").trim(),
+      domain: fieldValue("accessDomain").trim(),
+    });
+  }
+  if (key === "tunnels") {
+    return JSON.stringify({
+      targets: fieldValue("tunnelHealthTargets").trim(),
+      interval: fieldValue("tunnelHealthInterval").trim(),
+    });
+  }
+  if (key === "routing") {
+    const state = window.__awgState;
+    if (!state) return "";
+    return JSON.stringify({
+      routeMode: state.routeMode || "",
+      persisted: state.persistedRouteMode || "",
+      geo: geoSettingsFingerprint(state.geo),
+    });
+  }
+  if (key === "dns") {
+    return window.__dnsPanelDirty ? "dirty" : "clean";
+  }
+  if (key === "notify") {
+    return JSON.stringify({
+      enabled: fieldValue("notifyEnabledToggle"),
+      tunnels: fieldValue("notifyAlertTunnels"),
+      lists: fieldValue("notifyAlertListErrors"),
+      services: fieldValue("notifyAlertServiceErrors"),
+    });
+  }
+  if (key === "cover") {
+    return JSON.stringify({
+      site: fieldValue("coverSiteName"),
+      title: fieldValue("coverTitle"),
+      html: fieldValue("coverHtml"),
+      favicon: coverFaviconPayload ? "new" : "",
+    });
+  }
+  return "";
+}
+
+function saveFormIsDirty(key) {
+  if (key === "dns") return Boolean(window.__dnsPanelDirty);
+  if (key === "routing") {
+    const state = window.__awgState;
+    if (!state) return false;
+    if (state.routeMode === "georouting" && state.persistedRouteMode !== "georouting") return true;
+    return geoSettingsFingerprint(state.geo) !== state.savedGeoFingerprint;
+  }
+  const saved = window.__savedPanelForms[key];
+  if (typeof saved !== "string") return false;
+  return currentSaveSnapshot(key) !== saved;
+}
+
+function setSaveNeeded(key, needed) {
+  const spec = SAVE_WATCH[key];
+  if (!spec) return;
+  const btn = document.getElementById(spec.btn);
+  const notice = document.getElementById(spec.notice);
+  if (btn) btn.classList.toggle("btn--save-needed", Boolean(needed));
+  if (notice) {
+    notice.hidden = !needed;
+    notice.textContent = SAVE_NEEDED_TEXT;
+  }
+}
+
+function refreshSaveNeeded(key) {
+  setSaveNeeded(key, saveFormIsDirty(key));
+}
+
+function captureSaveSnapshot(key) {
+  if (key === "dns") {
+    window.__dnsPanelDirty = false;
+  } else {
+    window.__savedPanelForms[key] = currentSaveSnapshot(key);
+  }
+  setSaveNeeded(key, false);
+}
+
+function refreshAllSaveNeeded() {
+  for (const key of Object.keys(SAVE_WATCH)) refreshSaveNeeded(key);
+}
+
+function initSaveWatchers() {
+  const roots = {
+    interfaces: "screen-interfaces",
+    access: "screen-access",
+    tunnels: "screen-tunnels",
+    notify: "screen-notify",
+    cover: "screen-cover",
+  };
+  for (const [key, id] of Object.entries(roots)) {
+    const root = document.getElementById(id);
+    if (!root) continue;
+    const bump = () => refreshSaveNeeded(key);
+    root.addEventListener("input", bump);
+    root.addEventListener("change", bump);
+  }
+}
+
 function applyAppVersionLabels(metricsVersion) {
   const fromWindow =
     typeof window.__AWG_APP_VERSION__ === "string" ? window.__AWG_APP_VERSION__.trim() : "";
@@ -790,7 +929,7 @@ function renderAmneziaState(state) {
           ).join("")}
         </select>
       </div>
-      <div class="mtp-user-actions">
+      <div class="mtp-user-actions amnezia-user-actions">
         <button class="mini-btn user-action" data-amn-rename="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" data-amn-name="${escapeHtml(u.name || "")}" type="button">Переименовать</button>
         <button class="mini-btn mini-btn--danger user-action" data-amn-revoke="${escapeHtml(u.id)}" data-amn-container="${escapeHtml(u.container)}" type="button">Отозвать</button>
       </div>
@@ -1118,7 +1257,7 @@ function renderAmneziaAdmins(payload) {
       </div>
       <div>${escapeHtml(host)}</div>
       <div class="mtp-user-meta">активен</div>
-      <div class="mtp-user-actions">
+      <div class="mtp-user-actions amnezia-user-actions">
         <button class="mini-btn user-action" data-amn-admin-share="${escapeHtml(admin.id || "")}" type="button">Показать доступ</button>
         <button class="mini-btn mini-btn--danger user-action" data-amn-admin-revoke="${escapeHtml(admin.id || "")}" type="button">Отозвать</button>
       </div>
@@ -1686,6 +1825,7 @@ async function saveTunnelSettings(state, options = {}) {
     await refreshTunnelsState(state, { skipFormApply: false });
   }
   if (!silent && !rejected) toast("Параметры проверки связи сохранены.", "ok");
+  if (!rejected) captureSaveSnapshot("tunnels");
   return res;
 }
 
@@ -1741,13 +1881,16 @@ function applyTunnelsConfigToForm(cfg) {
     applyTunnelRestartButton(tid, (cfg.tunnels && cfg.tunnels[tid]) || {});
   }
   const h = cfg.health || {};
-  if ($("tunnelHealthTargets")) {
-    const targets = Array.isArray(h.targets) ? h.targets.map((x) => String(x).trim()).filter(Boolean) : [];
-    $("tunnelHealthTargets").value = targets.length ? targets.join(", ") : "1.1.1.1, 8.8.8.8";
-  }
-  const intervalEl = $("tunnelHealthInterval");
-  if (intervalEl && document.activeElement !== intervalEl) {
-    intervalEl.value = h.interval_sec || 30;
+  if (!saveFormIsDirty("tunnels")) {
+    if ($("tunnelHealthTargets")) {
+      const targets = Array.isArray(h.targets) ? h.targets.map((x) => String(x).trim()).filter(Boolean) : [];
+      $("tunnelHealthTargets").value = targets.length ? targets.join(", ") : "1.1.1.1, 8.8.8.8";
+    }
+    const intervalEl = $("tunnelHealthInterval");
+    if (intervalEl && document.activeElement !== intervalEl) {
+      intervalEl.value = h.interval_sec || 30;
+    }
+    captureSaveSnapshot("tunnels");
   }
   for (const tid of ["tunnel1", "tunnel2"]) {
     const panel = document.querySelector(`.tunnel-panel[data-tunnel-id="${tid}"]`);
@@ -3059,10 +3202,12 @@ function dnsCfgBool(v, defaultVal = false) {
 
 function markDnsPanelDirty() {
   window.__dnsPanelDirty = true;
+  refreshSaveNeeded("dns");
 }
 
 function clearDnsPanelDirty() {
   window.__dnsPanelDirty = false;
+  refreshSaveNeeded("dns");
 }
 
 async function refreshDnsPanel() {
@@ -3209,16 +3354,17 @@ function initDnsPanel() {
         amnezia_dns_watch_enabled: $("dnsAmneziaWatchToggle").checked,
         dns_transport_lock_enabled: $("dnsTransportLockToggle").checked,
       };
-      const res = await withBusyOverlay("Применяем настройки DNS…", async () => {
+      const res = await withBusyOverlay("Сохраняем настройки DNS…", async () => {
         return await postJsonAwaitTask("/api/dns/save", payload);
       });
       clearDnsPanelDirty();
       await refreshDnsPanel();
+      captureSaveSnapshot("dns");
       const wr = res && res.amnezia_dns_watch;
       if (wr && wr.container_present === false && wr.domain_routing_requires) {
         toast(wr.detail || AMNEZIA_DNS_MISSING_MSG, "warn", 7000);
       }
-      toast("DNS применён.", "ok", 2600);
+      toast("DNS сохранён.", "ok", 2600);
     } catch (e) {
       toast(`Ошибка применения DNS: ${e?.message || "unknown"}`, "error", 3200);
     } finally {
@@ -3231,18 +3377,26 @@ async function refreshNotificationsPanel() {
   try {
     const res = await fetchJson("/api/notifications/config");
     const cfg = (res && res.config) || {};
-    $("notifyEnabledToggle").checked = Boolean(cfg.enabled);
-    $("notifyServerUrl").value = cfg.server_url || "";
-    $("notifyTopic").value = cfg.topic || "";
-    await renderNotifyQr(cfg.subscribe_deeplink || "");
-    const alerts = cfg.alerts || {};
-    const tunnelsOn =
-      alerts.tunnels !== undefined
-        ? alerts.tunnels !== false
-        : alerts.tunnel_failover !== false || alerts.tunnel_down !== false;
-    $("notifyAlertTunnels").checked = tunnelsOn;
-    $("notifyAlertListErrors").checked = alerts.list_update_errors !== false;
-    $("notifyAlertServiceErrors").checked = alerts.service_start_errors !== false;
+    const dirty = saveFormIsDirty("notify");
+    if (!dirty) {
+      $("notifyEnabledToggle").checked = Boolean(cfg.enabled);
+      $("notifyServerUrl").value = cfg.server_url || "";
+      $("notifyTopic").value = cfg.topic || "";
+      await renderNotifyQr(cfg.subscribe_deeplink || "");
+      const alerts = cfg.alerts || {};
+      const tunnelsOn =
+        alerts.tunnels !== undefined
+          ? alerts.tunnels !== false
+          : alerts.tunnel_failover !== false || alerts.tunnel_down !== false;
+      $("notifyAlertTunnels").checked = tunnelsOn;
+      $("notifyAlertListErrors").checked = alerts.list_update_errors !== false;
+      $("notifyAlertServiceErrors").checked = alerts.service_start_errors !== false;
+      captureSaveSnapshot("notify");
+    } else {
+      $("notifyServerUrl").value = cfg.server_url || "";
+      $("notifyTopic").value = cfg.topic || "";
+      await renderNotifyQr(cfg.subscribe_deeplink || "");
+    }
 
     const svcOk = Boolean(cfg.ntfy_service_active);
     const hasTopic = Boolean(cfg.topic);
@@ -3333,6 +3487,7 @@ async function refreshCoverPanel() {
   try {
     const res = await fetchJson("/api/cover");
     if (!res) return;
+    if (saveFormIsDirty("cover")) return;
     $("coverSiteName").value = res.site_name || "";
     $("coverTitle").value = res.title || "";
     $("coverHtml").value = res.html || "";
@@ -3346,6 +3501,7 @@ async function refreshCoverPanel() {
     } else {
       setStatusById("coverStatus", "dot--muted", "стандартная обложка");
     }
+    captureSaveSnapshot("cover");
   } catch (e) {
     setStatusById("coverStatus", "dot--bad", "ошибка загрузки");
   }
@@ -3375,6 +3531,7 @@ function initCoverPanel() {
       };
       $("coverFaviconPreview").src = dataUrl;
       setCoverFaviconFileName(file.name || "Файл выбран");
+      refreshSaveNeeded("cover");
     } catch (e) {
       coverFaviconPayload = null;
       setCoverFaviconFileName("");
@@ -3391,6 +3548,8 @@ function initCoverPanel() {
     try {
       btn.disabled = true;
       await postJson("/api/cover/reset", {});
+      coverFaviconPayload = null;
+      delete window.__savedPanelForms.cover;
       await refreshCoverPanel();
       toast("Обложка сброшена к стандартной.", "ok", 2400);
     } catch (e) {
@@ -3412,6 +3571,7 @@ function initCoverPanel() {
       if (coverFaviconPayload) Object.assign(payload, coverFaviconPayload);
       await postJson("/api/cover/save", payload);
       await refreshCoverPanel();
+      captureSaveSnapshot("cover");
       toast("Обложка сохранена.", "ok", 2400);
     } catch (e) {
       toast(`Ошибка сохранения: ${e?.message || "unknown"}`, "error", 3200);
@@ -3438,6 +3598,7 @@ function initNotificationsPanel() {
         },
       });
       await refreshNotificationsPanel();
+      captureSaveSnapshot("notify");
       toast("Настройки уведомлений сохранены.", "ok", 2400);
     } catch (e) {
       toast(`Ошибка сохранения: ${e?.message || "unknown"}`, "error", 3200);
@@ -3462,6 +3623,131 @@ function initNotificationsPanel() {
       btn.disabled = false;
     }
   });
+}
+
+const MTPROTO_INSTALL_RESUME_KEY = "awgResumeMtprotoInstall";
+
+function panelPortFromLocation() {
+  if (location.port) return Number(location.port);
+  return location.protocol === "https:" ? 443 : 80;
+}
+
+function rememberMtprotoInstallResume() {
+  try {
+    sessionStorage.setItem(MTPROTO_INSTALL_RESUME_KEY, "1");
+  } catch {
+    /* ignore */
+  }
+}
+
+function takeMtprotoInstallResume() {
+  try {
+    const resume = sessionStorage.getItem(MTPROTO_INSTALL_RESUME_KEY) === "1";
+    sessionStorage.removeItem(MTPROTO_INSTALL_RESUME_KEY);
+    return resume;
+  } catch {
+    return false;
+  }
+}
+
+async function readMtprotoInstallStatusOnce() {
+  const res = await fetch(`${basePath()}api/mtproto/install/status`, {
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (res.status === 401) {
+    redirectToWebUiLogin();
+    throw new Error("Unauthorized");
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+async function followMtprotoPanelIfNeeded(status) {
+  const here = panelPortFromLocation();
+  const next = Number(status && status.new_panel_port);
+  const candidates = [];
+  if (next && next !== here) candidates.push(next);
+  if (here !== 5000 && !candidates.includes(5000)) candidates.push(5000);
+  for (const port of candidates) {
+    const url = panelHttpsUrl(location.hostname, port);
+    if (!(await panelAddressAnswers(url))) continue;
+    rememberMtprotoInstallResume();
+    window.location.replace(url);
+    return true;
+  }
+  return false;
+}
+
+async function waitForMtprotoInstallStatus() {
+  const startedAt = Date.now();
+  let lastStatus = null;
+  while (true) {
+    try {
+      lastStatus = await readMtprotoInstallStatusOnce();
+    } catch (e) {
+      if (String(e?.message || "") === "Unauthorized") throw e;
+      if (await followMtprotoPanelIfNeeded(lastStatus)) {
+        await sleepMs(1500);
+        continue;
+      }
+      if (Date.now() - startedAt > 45 * 60 * 1000) {
+        throw new Error("Превышено время ожидания установки MTProto.");
+      }
+      await sleepMs(2000);
+      continue;
+    }
+    if (
+      lastStatus &&
+      lastStatus.panel_reconnect &&
+      Number(lastStatus.new_panel_port) &&
+      Number(lastStatus.new_panel_port) !== panelPortFromLocation()
+    ) {
+      if (await followMtprotoPanelIfNeeded(lastStatus)) {
+        await sleepMs(1500);
+        continue;
+      }
+    }
+    if (!lastStatus || lastStatus.running !== true) {
+      if (lastStatus && lastStatus.ok === false) {
+        throw new Error(lastStatus.error || "install failed");
+      }
+      return lastStatus || {};
+    }
+    if (Date.now() - startedAt > 45 * 60 * 1000) {
+      throw new Error("Превышено время ожидания установки MTProto.");
+    }
+    await sleepMs(2000);
+  }
+}
+
+async function resumeMtprotoInstallIfNeeded(state) {
+  if (!takeMtprotoInstallResume()) return;
+  try {
+    const st = await withBusyOverlay("Устанавливаем MTProto…", async () => waitForMtprotoInstallStatus());
+    if (st && st.ok === false) {
+      throw new Error(st.error || "install failed");
+    }
+    const ws = st && st.warnings;
+    if (Array.isArray(ws) && ws.length) {
+      toast(ws.join(" "), "warn", 5200);
+    }
+    if (st && st.ok === true) {
+      toast("MTProto установлен.", "ok", 2600);
+    } else {
+      const mt = await fetchJson("/api/mtproto/state");
+      if (!(mt && mt.config_exists)) {
+        throw new Error("статус установки MTProto не подтвердился");
+      }
+      toast("MTProto установлен.", "ok", 2600);
+    }
+    if (st && st.panel_reconnect) {
+      await followMtprotoPanelIfNeeded(st);
+    }
+  } catch (e) {
+    toast(`Ошибка установки MTProto: ${e?.message || "unknown"}`, "error", 4200);
+  }
+  await refreshMtprotoState(state);
 }
 
 function initMtprotoPanel(state) {
@@ -3490,20 +3776,7 @@ function initMtprotoPanel(state) {
       mtInstallBtn.disabled = true;
       const res = await withBusyOverlay(title, async () => {
         await postJson("/api/mtproto/install", { action });
-        const startedAt = Date.now();
-        while (true) {
-          const st = await fetchJson("/api/mtproto/install/status");
-          if (!st || st.running !== true) {
-            if (st && st.ok === false) {
-              throw new Error(st.error || "install failed");
-            }
-            return st || {};
-          }
-          if (Date.now() - startedAt > 45 * 60 * 1000) {
-            throw new Error("Превышено время ожидания установки MTProto.");
-          }
-          await sleepMs(2000);
-        }
+        return await waitForMtprotoInstallStatus();
       });
       const ws = res && res.warnings;
       if (Array.isArray(ws) && ws.length) {
@@ -3511,8 +3784,7 @@ function initMtprotoPanel(state) {
       }
       toast(action === "update" ? "MTProto обновлен." : "MTProto установлен.", "ok", 2600);
       if (res && res.panel_reconnect) {
-        const nextUrl = panelHttpsUrl(location.hostname, res.new_panel_port || 5000);
-        await followAnsweredPanelAddress(currentPanelUrl(), nextUrl);
+        await followMtprotoPanelIfNeeded(res);
       }
       await refreshMtprotoState(state);
     } catch (e) {
@@ -4432,6 +4704,8 @@ async function initNetworkForm(state) {
     }
     commitSavedGeoFingerprint(state, state.geo);
     state.ifaceFwSyncDirty = false;
+    captureSaveSnapshot("interfaces");
+    refreshSaveNeeded("routing");
     refreshInterfaceStatuses(saved && saved.runtime ? saved.runtime : null);
   } catch {
     commitSavedGeoFingerprint(state, state.geo);
@@ -4573,6 +4847,7 @@ async function refreshAccessPanel() {
   try {
     const data = await fetchJson("/api/access/config");
     renderAccessConfig(data || {});
+    if (!saveFormIsDirty("access")) captureSaveSnapshot("access");
   } catch (e) {
     setStatusById("accessSaveStatus", "dot--bad", "ошибка загрузки");
   }
@@ -4682,6 +4957,7 @@ function initAccessPanel() {
         async () => postJsonAwaitTask("/api/access/save", body, 5 * 60 * 1000),
       );
       renderAccessConfig(res || {});
+      captureSaveSnapshot("access");
       toast("Конфигурация доступа сохранена.", "ok");
       const nextUrl =
         (res && res.panel_url) ||
@@ -4765,6 +5041,7 @@ async function saveInterfaceConfig() {
       fillIfaceFirewallForm(res.config.firewall, res.config);
     }
     if (window.__awgState) window.__awgState.ifaceFwSyncDirty = false;
+    captureSaveSnapshot("interfaces");
     await refreshDnsPanel();
     if (window.__awgState) {
       await refreshMtprotoState(window.__awgState);
@@ -5043,6 +5320,7 @@ function initRoutingPanel(state) {
     geoApplyBtn.disabled = !geoPanelEnabled;
     refreshReadyStatus("ip");
     refreshReadyStatus("domain");
+    refreshSaveNeeded("routing");
   }
 
   function openGeoListModal(kind) {
@@ -5181,7 +5459,7 @@ function initRoutingPanel(state) {
         toast("Нужно выбрать egress интерфейс и IPv4.", "error", 2200);
         return;
       }
-      const res = await withBusyOverlay("Применяем georouting…", async () => {
+      const res = await withBusyOverlay("Сохраняем маршрутизацию…", async () => {
         return await postJsonAwaitTask("/api/net/routing/save", body);
       });
       state.routeMode = (res && res.config && res.config.route_mode) || "georouting";
@@ -5199,7 +5477,8 @@ function initRoutingPanel(state) {
       if (res && res.config && res.config.firewall) {
         fillIfaceFirewallForm(res.config.firewall, res.config);
       }
-      toast("Georouting применен. Сервисы обновления списков перезапущены.", "ok", 2600);
+      toast("Маршрутизация сохранена. Сервисы обновления списков перезапущены.", "ok", 2600);
+      refreshSaveNeeded("routing");
       if (res && res.mtproto_sync_warning) toast(String(res.mtproto_sync_warning), "warn", 5200);
       refreshGeoUi();
       state.ifaceFwSyncDirty = false;
@@ -5287,7 +5566,7 @@ function initRoutingPanel(state) {
     state.geo.lists[key] = geoListText.value || "";
     closeGeoListModal();
     toast(
-      "Список сохранен локально. Нажмите «Применить», чтобы сохранить изменения на сервере.",
+      "Список сохранен локально. Нажмите «Сохранить», чтобы сохранить изменения на сервере.",
       "ok",
       3200
     );
@@ -5308,7 +5587,7 @@ function initRoutingPanel(state) {
     refreshReadyStatus(kind);
     renderReadyModal(kind);
     toast(
-      "Список добавлен. Нажмите «Применить», чтобы сохранить изменения на сервере.",
+      "Список добавлен. Нажмите «Сохранить», чтобы сохранить изменения на сервере.",
       "ok",
       3200
     );
@@ -5350,7 +5629,7 @@ function initRoutingPanel(state) {
     if (!item || item.protected) return;
     const ok = await confirmDelete({
       title: "Удаление списка",
-      text: `Удалить список ${url}? Изменение сохранится после «Применить».`,
+      text: `Удалить список ${url}? Изменение сохранится после «Сохранить».`,
     });
     if (!ok) return;
     const idx = target.findIndex((x) => String(x.url || "") === url);
@@ -5359,7 +5638,7 @@ function initRoutingPanel(state) {
       refreshReadyStatus(kind);
       renderReadyModal(kind);
       toast(
-        "Список удален. Нажмите «Применить», чтобы сохранить изменения на сервере.",
+        "Список удален. Нажмите «Сохранить», чтобы сохранить изменения на сервере.",
         "ok",
         3200
       );
@@ -5474,6 +5753,7 @@ async function main() {
   initIfaceCustomModal();
   initAccessPanel();
   initNetplanEditor();
+  initSaveWatchers();
   setInterfaceConfigGateLocked(true);
 
   await initNetworkForm(state);
@@ -5490,6 +5770,14 @@ async function main() {
   await refreshNotificationsPanel();
   await refreshCoverPanel();
   await refreshPanelAdmins();
+  captureSaveSnapshot("interfaces");
+  captureSaveSnapshot("access");
+  captureSaveSnapshot("tunnels");
+  captureSaveSnapshot("dns");
+  captureSaveSnapshot("notify");
+  captureSaveSnapshot("cover");
+  refreshSaveNeeded("routing");
+  await resumeMtprotoInstallIfNeeded(state);
   setInterval(() => refreshTunnelsState(state), 5000);
   setInterval(() => refreshSystemMetrics(state), 2000);
   setInterval(() => refreshMtprotoState(state), 5000);
