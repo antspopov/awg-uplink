@@ -7901,11 +7901,19 @@ def self_test() -> None:
             assert "Графит и сланец" in admin_src
             assert "Графит и медь" in admin_src
             assert "Графит и хвоя" in admin_src
+            assert "Графит и чернила" in admin_src
+            assert "Графит и вино" in admin_src
+            assert "Графит и янтарь" in admin_src
+            assert "Графит и олива" in admin_src
             assert "awgPanelTheme" in admin_src
             assert "initPanelTheme" in app_src
             assert 'html[data-theme="slate"]' in shell_src
             assert 'html[data-theme="copper"]' in shell_src
             assert 'html[data-theme="pine"]' in shell_src
+            assert 'html[data-theme="ink"]' in shell_src
+            assert 'html[data-theme="wine"]' in shell_src
+            assert 'html[data-theme="amber"]' in shell_src
+            assert 'html[data-theme="olive"]' in shell_src
             assert "Интерфейсы и файрвол" in admin_src
             assert 'data-screen="interfaces">Интерфейсы и файрвол<' in admin_src
             assert 'input.setAttribute("role", "switch")' in app_src

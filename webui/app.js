@@ -5866,6 +5866,10 @@ const PANEL_THEMES = {
   slate: { color: "#23292f" },
   copper: { color: "#262320" },
   pine: { color: "#1c2420" },
+  ink: { color: "#222830" },
+  wine: { color: "#261f22" },
+  amber: { color: "#26221c" },
+  olive: { color: "#22261e" },
 };
 
 function currentPanelTheme() {

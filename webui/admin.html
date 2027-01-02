@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#23292f" />
     <script>
       (function () {
-        var allowed = { sage: 1, slate: 1, copper: 1, pine: 1 };
+        var allowed = { sage: 1, slate: 1, copper: 1, pine: 1, ink: 1, wine: 1, amber: 1, olive: 1 };
         var theme = "sage";
         try {
           var saved = localStorage.getItem("awgPanelTheme");
@@ -19,7 +19,7 @@
       })();
     </script>
     <link rel="stylesheet" href="./styles.css?v=20270102-10" />
-    <link rel="stylesheet" href="./admin-shell.css?v=20270102-10" />
+    <link rel="stylesheet" href="./admin-shell.css?v=20270102-12" />
   </head>
   <body>
     <div class="app">
@@ -1221,6 +1221,10 @@
                 <option value="slate">Графит и сланец</option>
                 <option value="copper">Графит и медь</option>
                 <option value="pine">Графит и хвоя</option>
+                <option value="ink">Графит и чернила</option>
+                <option value="wine">Графит и вино</option>
+                <option value="amber">Графит и янтарь</option>
+                <option value="olive">Графит и олива</option>
               </select>
             </label>
           </div>
@@ -1706,7 +1710,7 @@
       </div>
     </div>
 
-    <script src="./app.js?v=20270102-11"></script>
+    <script src="./app.js?v=20270102-12"></script>
   </body>
 </html>
 
