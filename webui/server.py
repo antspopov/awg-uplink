@@ -7877,6 +7877,9 @@ def self_test() -> None:
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
             assert "btn--save" in admin_src
+            css_src = (Path(__file__).resolve().parent / "styles.css").read_text(encoding="utf-8")
+            assert "#mtpUsersBody .mtp-user-actions" in css_src
+            assert "flex-wrap: nowrap !important;" in css_src
             assert "ifaceFwCustomModalOverlay" in admin_src
             assert "Интерфейсы и файрвол" in admin_src
             assert ">Интерфейсы<" not in admin_src
