@@ -3590,20 +3590,42 @@ async function refreshNotificationsPanel() {
 
 function syncNotifySettingsLock() {
   const enabled = Boolean($("notifyEnabledToggle") && $("notifyEnabledToggle").checked);
+  const locked = !enabled;
   const notice = $("notifyOffNotice");
   if (notice) notice.hidden = enabled;
   const card = document.querySelector("#screen-notify .notify-card");
-  if (card) card.classList.toggle("notify-card--off", !enabled);
+  if (card) card.classList.toggle("notify-card--off", locked);
   for (const id of ["notifyAlertTunnels", "notifyAlertListErrors", "notifyAlertServiceErrors"]) {
     const el = $(id);
-    if (el) el.disabled = !enabled;
+    if (el) el.disabled = locked;
   }
   const alerts = document.querySelector("#screen-notify .notify-alerts-grid");
-  if (alerts) alerts.classList.toggle("is-locked", !enabled);
-  if ($("notifyTestBtn") && !$("notifyTestBtn").dataset.busy) $("notifyTestBtn").disabled = !enabled;
+  if (alerts) alerts.classList.toggle("is-locked", locked);
+  if ($("notifyTestBtn") && !$("notifyTestBtn").dataset.busy) $("notifyTestBtn").disabled = locked;
+
+  const subscribe = document.querySelector("#screen-notify .notify-subscribe-block");
+  if (subscribe) {
+    subscribe.classList.toggle("is-locked", locked);
+    subscribe.setAttribute("aria-disabled", locked ? "true" : "false");
+  }
+  for (const id of ["notifyServerUrl", "notifyTopic", "notifyCopyServerBtn", "notifyCopyTopicBtn"]) {
+    const el = $(id);
+    if (el) el.disabled = locked;
+  }
+  const qrWrap = $("notifyQrWrap");
+  if (qrWrap) qrWrap.setAttribute("aria-disabled", locked ? "true" : "false");
+  const qrCanvas = $("notifyQrCanvas");
+  if (qrCanvas) {
+    qrCanvas.setAttribute("aria-disabled", locked ? "true" : "false");
+    qrCanvas.title = locked ? "Подписка недоступна, пока отправка выключена" : "";
+  }
 }
 
 function copyNotifyField(inputId, label) {
+  if (!$("notifyEnabledToggle") || !$("notifyEnabledToggle").checked) {
+    toast("Уведомления выключены.", "warn", 2600);
+    return;
+  }
   const el = $(inputId);
   const text = (el && el.value) || "";
   if (!text) {

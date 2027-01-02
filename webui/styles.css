@@ -1134,8 +1134,20 @@ body::before {
 }
 
 .notify-card--off .notify-alerts-grid,
-.notify-alerts-grid.is-locked {
+.notify-alerts-grid.is-locked,
+.notify-card--off .notify-subscribe-block,
+.notify-subscribe-block.is-locked {
   opacity: 0.55;
+}
+
+.notify-subscribe-block.is-locked {
+  pointer-events: none;
+  user-select: none;
+}
+
+.notify-subscribe-block.is-locked .notify-input,
+.notify-subscribe-block.is-locked .notify-qr-canvas {
+  cursor: not-allowed;
 }
 
 .iface-fw-custom-sides {

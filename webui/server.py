@@ -7932,6 +7932,17 @@ def self_test() -> None:
             assert "applySelectedRouteMode" in app_src
             assert "/api/net/routing/mode" in app_src
             assert "syncNotifySettingsLock" in app_src
+            lock_src = app_src.split("function syncNotifySettingsLock", 1)[1].split("function copyNotifyField", 1)[0]
+            assert "notify-subscribe-block" in lock_src
+            assert "notifyCopyServerBtn" in lock_src
+            assert "notifyCopyTopicBtn" in lock_src
+            assert "notifyServerUrl" in lock_src
+            assert "notifyTopic" in lock_src
+            assert "notifyQrCanvas" in lock_src
+            assert "notifyEnabledToggle" in lock_src
+            copy_src = app_src.split("function copyNotifyField", 1)[1].split("let notifyQrLibPromise", 1)[0]
+            assert "notifyEnabledToggle" in copy_src
+            assert "Уведомления выключены." in copy_src
             assert "edit.disabled = true" in app_src
             assert "remove.disabled = true" in app_src
             admin_src = (Path(__file__).resolve().parent / "admin.html").read_text(encoding="utf-8")
